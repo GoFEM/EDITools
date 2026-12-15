@@ -1,10 +1,11 @@
 # Register existing test names and executables through one consistent helper.
-function(editools_add_test target name library timeout)
-  add_executable(${target} ${target}.cpp ${ARGN})
+function(editools_add_test source name library timeout)
+  get_filename_component(target "${source}" NAME)
+  add_executable(${target} ${source}.cpp ${ARGN})
   target_link_libraries(${target} PRIVATE ${library})
   add_test(NAME ${name} COMMAND ${target})
   set_tests_properties(${name} PROPERTIES TIMEOUT ${timeout})
-  if(library STREQUAL "editools_ui" OR target STREQUAL "runtime_test")
+  if(library STREQUAL "editools_ui" OR library STREQUAL "workflow_fixtures" OR target STREQUAL "runtime_test")
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()
 endfunction()
@@ -29,8 +30,19 @@ target_compile_definitions(native_mt_test PRIVATE NATIVE_MT_TEST_DATA="${CMAKE_C
 editools_add_test(native_mt_dialog_test native_mt_dialog editools_ui 20)
 editools_add_test(profile_test profile editools_ui 60)
 editools_add_test(osm_test osm_basemap editools_ui 30)
-editools_add_test(response_plot_test response_plots editools_ui 60)
 editools_add_test(period_resampling_test period_resampling editools_ui 60 ui_test_main.cpp)
 editools_add_test(edi_import_interpolation_test edi_import_interpolation editools_ui 60 ui_test_main.cpp)
 editools_add_test(group_mask_test group_mask editools_ui 60 ui_test_main.cpp)
 editools_add_test(project_file_test project_file editools_ui 30 ui_test_main.cpp)
+
+add_library(workflow_fixtures STATIC workflows/UiFixtures.cpp workflows/ReportFixtures.cpp)
+target_link_libraries(workflow_fixtures PUBLIC editools_ui)
+editools_add_test(workflows/response_plot_test response_plots workflow_fixtures 60 ui_test_main.cpp)
+foreach(workflow IN ITEMS edi_project_workflow fit_statistics linked_masks period_maps
+                          station_navigation survey_report tf_view workspace_tabs)
+  editools_add_test(workflows/${workflow}_test ${workflow} workflow_fixtures 60 ui_test_main.cpp)
+endforeach()
+
+# This optional executable needs a caller-supplied project and response directory.
+add_executable(manual_response_run EXCLUDE_FROM_ALL workflows/manual_response_run.cpp)
+target_link_libraries(manual_response_run PRIVATE workflow_fixtures)

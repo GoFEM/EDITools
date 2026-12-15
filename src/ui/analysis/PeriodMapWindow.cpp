@@ -7,8 +7,6 @@
 #include "ui/ToolTips.h"
 #include "core/ImpedanceAnalysis.h"
 #include <QFileDialog>
-#include <QGridLayout>
-#include <QHBoxLayout>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -27,46 +25,40 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   setWindowTitle(tr("Period maps"));
   resize(1200, 1000);
   auto *layout = new QVBoxLayout(this);
-  auto *top = new QHBoxLayout;
-  top->addWidget(new QLabel(tr("Data:"), this));
+
   dataset = new QComboBox(this); dataset->setObjectName("mapDataset");
-  dataset->setMinimumWidth(230);
-  top->addWidget(dataset, 1);
-  top->addWidget(new QLabel(tr("Period (s):"), this));
+
   period = new QComboBox(this); period->setObjectName("mapPeriod");
-  period->setMinimumWidth(125);
-  top->addWidget(period);
+
+  Tools top{{tr("Data"), dataset}, {tr("Period (s)"), period}};
   for(int direction: {-1, 1}) {
     auto *button = new QPushButton(direction < 0 ? tr("Previous") : tr("Next"), this);
     button->setObjectName(direction < 0 ? "mapPreviousPeriod" : "mapNextPeriod");
-    top->addWidget(button);
+    top.emplace_back(button);
     connect(button, &QPushButton::clicked, this, [this, direction] {
       if(period->count()) period->setCurrentIndex(std::max(0, std::min(period->count() - 1, period->currentIndex() + direction)));
     });
   }
-  auto *fit = new QPushButton(tr("Fit view"), this); fit->setObjectName("mapFitView"); top->addWidget(fit);
+  auto *fit = new QPushButton(tr("Fit view"), this); fit->setObjectName("mapFitView");
   fit->setToolTip(tr("Fit the station locations. Extreme arrows or ellipses do not expand the view; their values remain available for inspection and masking."));
-  auto *pdf = new QPushButton(tr("Save PDF…"), this); pdf->setObjectName("mapSavePdf"); top->addWidget(pdf);
+  auto *pdf = new QPushButton(tr("Save PDF…"), this); pdf->setObjectName("mapSavePdf");
 
-  auto *layers = new QHBoxLayout;
   auto addLayer = [&](QCheckBox *&box, const QString &text, const QString &name, bool checked) {
-    box = new QCheckBox(text, this); box->setObjectName(name); box->setChecked(checked); layers->addWidget(box);
+    box = new QCheckBox(text, this); box->setObjectName(name); box->setChecked(checked);
   };
   addLayer(tensors, tr("Phase tensors"), "mapPhaseTensors", true);
   addLayer(realArrows, tr("Real arrows"), "mapRealArrows", true);
   addLayer(imagArrows, tr("Imaginary arrows"), "mapImagArrows", false);
   addLayer(names, tr("Station names"), "mapStationNames", false);
-  layers->addStretch();
+
   tolerance = new QDoubleSpinBox(this); tolerance->setObjectName("mapPeriodTolerance");
   tolerance->setRange(0., 25.); tolerance->setDecimals(3); tolerance->setValue(.1); tolerance->setKeyboardTracking(false);
-  layers->addWidget(ToolTips::label(tolerance, tr("Tolerance (%):"), tr("Use each station's closest period within this percentage of the selected period. No interpolation or extrapolation. Missing, incomplete and masked data are omitted; valid zero vectors are counted but have no arrowhead.")));
-  layers->addWidget(tolerance);
+  ToolTips::set(tolerance, tr("Use each station's closest period within this percentage of the selected period. No interpolation or extrapolation. Missing, incomplete and masked data are omitted; valid zero vectors are counted but have no arrowhead."));
 
-  auto *controls = new QGridLayout;
   convention = new QComboBox(this); convention->setObjectName("mapArrowConvention");
   convention->addItems({tr("Parkinson (−T)"), tr("Wiese (+T)")});
-  controls->addWidget(ToolTips::label(convention, tr("Convention:"), tr("Parkinson reverses the stored tipper sign; Wiese keeps it. The sign applies to both real and imaginary arrows. Tzx is north and Tzy is east, accounting for the projection's direction of true north.")), 0, 0);
-  controls->addWidget(convention, 0, 1);
+  ToolTips::set(convention, tr("Parkinson reverses the stored tipper sign; Wiese keeps it. The sign applies to both real and imaginary arrows. Tzx is north and Tzy is east, accounting for the projection's direction of true north."));
+
   auto sizeControl = [&](const QString &name, double value) {
     auto *spin = new QDoubleSpinBox(this); spin->setObjectName(name);
     spin->setRange(.001, 100000.); spin->setDecimals(3); spin->setValue(value);
@@ -74,17 +66,15 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   };
   ellipseSize = sizeControl("mapEllipseSize", .5);
   arrowSize = sizeControl("mapArrowSize", 1.);
-  controls->addWidget(ToolTips::label(ellipseSize, tr("Ellipse (km):"), tr("Major-axis diameter. Ellipses have equal major diameters; their minor/major ratio is |Φmin/Φmax|. Orientation is clockwise from geographic north. Singular or undefined tensors are omitted.")), 0, 2);
-  controls->addWidget(ellipseSize, 0, 3);
-  controls->addWidget(ToolTips::label(arrowSize, tr("Arrow scale (km):"), tr("Arrow length for a tipper magnitude |T| = 1. The map reference arrow shows |T| = 0.5.")), 0, 4);
-  auto *arrowControls = new QHBoxLayout;
-  arrowControls->addWidget(arrowSize);
+  ToolTips::set(ellipseSize, tr("Major-axis diameter. Ellipses have equal major diameters; their minor/major ratio is |Φmin/Φmax|. Orientation is clockwise from geographic north. Singular or undefined tensors are omitted."));
+
+  ToolTips::set(arrowSize, tr("Arrow length for a tipper magnitude |T| = 1. The map reference arrow shows |T| = 0.5."));
+
   arrowWidth = new QDoubleSpinBox(this); arrowWidth->setObjectName("mapArrowWidth");
   arrowWidth->setRange(.2, 3.); arrowWidth->setDecimals(1); arrowWidth->setSingleStep(.1);
   arrowWidth->setValue(.7); arrowWidth->setKeyboardTracking(false);
-  arrowControls->addWidget(ToolTips::label(arrowWidth, tr("Stroke:"), tr("Induction arrow line width in pixels. Arrowheads scale with the stroke; smaller values reduce clutter.")));
-  arrowControls->addWidget(arrowWidth);
-  controls->addLayout(arrowControls, 0, 5);
+  ToolTips::set(arrowWidth, tr("Induction arrow line width in pixels. Arrowheads scale with the stroke; smaller values reduce clutter."));
+
   colorBy = new QComboBox(this); colorBy->setObjectName("mapColorBy");
   colorBy->addItems({tr("φmax (°)"), tr("φmin (°)"), tr("Skew β (°)")});
   using Quantity = ImpedanceAnalysis::Quantity;
@@ -94,15 +84,13 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
     colorBy->addItem(rho ? tr("ρa %1 (Ω m)").arg(name) : tr("Phase %1 (°)").arg(name), int(quantity));
     colorBy->setItemData(colorBy->count() - 1, rho, Qt::UserRole + 1);
   }
-  controls->addWidget(ToolTips::label(colorBy, tr("Color by:"), tr("Tensor phases/skew color the ellipses. Impedance quantities color station markers, with optional tensor outlines and arrows. Resistivity uses logarithmic colors; phase uses linear colors.\nYX uses −Zyx so its phase is comparable with XY. Berdichevsky = (Zxy − Zyx)/2; SSQ = sqrt((Zxx² + Zxy² + Zyx² + Zyy²)/2), with phase in 0–180°. These are local station quantities, not spatial averages. Required components must be unmasked and finite; missing diagonals are not replaced by zero.")), 1, 0);
-  controls->addWidget(colorBy, 1, 1);
-  controls->addWidget(new QLabel(tr("Colormap:"), this), 1, 2);
+  ToolTips::set(colorBy, tr("Tensor phases/skew color the ellipses. Impedance quantities color station markers, with optional tensor outlines and arrows. Resistivity uses logarithmic colors; phase uses linear colors.\nYX uses −Zyx so its phase is comparable with XY. Berdichevsky = (Zxy − Zyx)/2; SSQ = sqrt((Zxx² + Zxy² + Zyx² + Zyy²)/2), with phase in 0–180°. These are local station quantities, not spatial averages. Required components must be unmasked and finite; missing diagonals are not replaced by zero."));
+
   colorMap = new QComboBox(this); colorMap->setObjectName("mapColorMap");
   colorMap->addItems(PlotColorMaps::names());
-  controls->addWidget(colorMap, 1, 3);
+
   reverseColors = new QCheckBox(tr("Reverse"), this); reverseColors->setObjectName("mapReverseColors");
-  controls->addWidget(reverseColors, 1, 4);
-  auto *limits = new QHBoxLayout;
+
   colorMin = new QDoubleSpinBox(this); colorMin->setObjectName("mapColorMin");
   colorMax = new QDoubleSpinBox(this); colorMax->setObjectName("mapColorMax");
   for(auto *spin: {colorMin, colorMax}) {
@@ -110,32 +98,27 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   }
   for(auto *spin: {colorMin, colorMax}) ToolTips::set(spin, tr("Color range in the selected quantity's units: degrees or Ω m. Resistivity limits must be positive. Values outside the range use endpoint colors."));
   colorMin->setMaximum(179.99); colorMax->setMinimum(-179.99); colorMax->setValue(90.);
-  limits->addWidget(new QLabel(tr("Min:"), this)); limits->addWidget(colorMin);
-  limits->addWidget(new QLabel(tr("Max:"), this)); limits->addWidget(colorMax);
-  controls->addLayout(limits, 1, 5);
 
-  auto *maskControls = new QHBoxLayout;
   selectMode = new QCheckBox(tr("Select stations"), this); selectMode->setObjectName("mapSelectStations");
   selectMode->setToolTip(tr("Click a station, arrow or ellipse; drag a box to select several stations. Ctrl-click toggles a station; Ctrl-drag adds stations. Turn off to pan."));
-  maskControls->addWidget(selectMode);
+
   maskGroup = new QComboBox(this); maskGroup->setObjectName("mapMaskGroup");
   maskGroup->addItems({tr("Tippers"), tr("Phase tensor"), tr("Impedance + tensor")});
-  maskControls->addWidget(ToolTips::label(maskGroup, tr("Mask group:"), tr("Mask / Unmask edits observed data at the displayed period, within the tolerance, even while viewing a computed response. Computed responses are unchanged. Disabled stations and unmatched observed periods are skipped. Masked stations keep selectable center dots so they can be unmasked.\nTippers affects both directions and real/imaginary parts. Phase tensor affects all four tensor components and, when Data → Link Z / PT masks is on, all impedance components too. Impedance + tensor always affects both tensors and derived resistivity and phase.")));
-  maskControls->addWidget(maskGroup);
+  ToolTips::set(maskGroup, tr("Mask / Unmask edits observed data at the displayed period, within the tolerance, even while viewing a computed response. Computed responses are unchanged. Disabled stations and unmatched observed periods are skipped. Masked stations keep selectable center dots so they can be unmasked.\nTippers affects both directions and real/imaginary parts. Phase tensor affects all four tensor components and, when Data → Link Z / PT masks is on, all impedance components too. Impedance + tensor always affects both tensors and derived resistivity and phase."));
+
   maskButton = new QPushButton(tr("Mask"), this); maskButton->setObjectName("mapMask");
   unmaskButton = new QPushButton(tr("Unmask"), this); unmaskButton->setObjectName("mapUnmask");
   clearSelection = new QPushButton(tr("Clear selection"), this); clearSelection->setObjectName("mapClearSelection");
   for(auto *button: {maskButton, unmaskButton}) {
     button->setToolTip(maskGroup->toolTip()); button->setAccessibleDescription(maskGroup->accessibleDescription());
   }
-  for(auto *button: {maskButton, unmaskButton, clearSelection}) maskControls->addWidget(button);
-  maskControls->addStretch();
+
   selectionSummary = new QLabel(this); selectionSummary->setObjectName("mapSelectionSummary");
-  selectionSummary->setWordWrap(false); maskControls->addWidget(selectionSummary);
+  selectionSummary->setWordWrap(false);
 
   plot = new QCustomPlot(this); plot->setObjectName("periodMapPlot");
   background = new MapBackground(plot);
-  layers->insertWidget(4, MapBackground::button(this, background->layers(), [this](int mask) { background->setLayers(mask); plot->replot(); }));
+  auto *backgroundLayers = MapBackground::button(this, background->layers(), [this](int mask) { background->setLayers(mask); plot->replot(); });
   plot->setMinimumSize(650, 450);
   plot->setInteractions(QCP::iRangeDrag | QCP::iRangeZoom);
   plot->plotLayout()->insertRow(0);
@@ -233,10 +216,18 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   });
   connect(fit, &QPushButton::clicked, this, [this] { fitView(); });
   connect(pdf, &QPushButton::clicked, this, [this] { savePdf(); });
+  top.emplace_back(fit);
+  top.emplace_back(pdf);
   addToolGroup(tr("Map tools"), tr("Data and period"), top);
-  addToolGroup(tr("Map tools"), tr("Layers"), layers);
-  addToolGroup(tr("Map tools"), tr("Mask selection"), maskControls);
-  addToolGroup(tr("Map appearance"), tr("Symbols and colors"), controls);
+  addToolGroup(tr("Map tools"), tr("Layers"),
+               {tensors, realArrows, imagArrows, names, backgroundLayers, {tr("Tolerance (%)"), tolerance}});
+  addToolGroup(tr("Map tools"), tr("Mask selection"),
+               {selectMode, {tr("Mask group"), maskGroup}, maskButton, unmaskButton, clearSelection, selectionSummary});
+  addToolGroup(tr("Map appearance"), tr("Symbols"),
+               {{tr("Convention"), convention}, {tr("Ellipse (km)"), ellipseSize},
+                {tr("Arrow scale (km)"), arrowSize}, {tr("Stroke"), arrowWidth}});
+  addToolGroup(tr("Map appearance"), tr("Colors"),
+               {{tr("Color by"), colorBy}, {tr("Colormap"), colorMap}, {tr("Min"), colorMin}, {tr("Max"), colorMax}, reverseColors});
   setExportButton("pdf", pdf);
   updateSelectionMode();
   setStateRefresh([this, updateSelectionMode] { updateSelectionMode(); updatePeriods(); updateMap(); });

@@ -122,22 +122,40 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
      options.minimumFlags < 1 || options.minimumFlags > criterionCount)
     throw std::invalid_argument("Invalid auto-masking settings.");
   for(const auto &name : targets) if(!survey.is_station_present(name)) throw std::invalid_argument("Selected station is no longer present.");
-  std::map<std::string, std::array<Curve, 4>> curves;
-  for(const auto &name : survey.get_stations_names()) if(survey.is_active(name))
-    for(unsigned c = 0; c < options.components.size(); ++c) if(options.components[c]) curves[name][c] = samples(survey.get_station_data(name), c);
   Result result; unsigned done = 0;
-  for(const auto &name : targets) {
-    if(progress && !progress(done++, targets.size())) { result.points.clear(); result.cancelled = true; return result; }
+  const auto cancelled = [&] { return progress && !progress(done, targets.size()); };
+  // Previews need only the current site and its nearest enabled neighbours.
+  // Cache their sorted curves for other targets in the same batch.
+  const auto names = options.criteria[2] ? survey.get_stations_names() : std::vector<std::string>{};
+  std::map<std::string, std::array<Curve, 4>> curves;
+  const auto prepare = [&](const std::string &name) {
+    if(curves.count(name)) return;
+    auto &site = curves[name];
     const auto &station = survey.get_station_data(name);
-    if(!station.active()) { ++result.disabled; continue; }
+    for(unsigned c = 0; c < options.components.size(); ++c)
+      if(options.components[c]) site[c] = samples(station, c);
+  };
+  for(const auto &name : targets) {
+    if(cancelled()) return {{}, 0, true};
+    const auto &station = survey.get_station_data(name);
+    if(!station.active()) { ++result.disabled; ++done; continue; }
     std::vector<std::pair<double, std::string>> neighbours;
-    if(options.criteria[2]) for(const auto &other : curves) if(other.first != name) {
-      const double km = SurveyGeometry::distance(station.position(), survey.get_station_data(other.first).position());
-      if(km <= options.radiusKm) neighbours.emplace_back(km, other.first);
+    for(const auto &other : names) {
+      const auto &reference = survey.get_station_data(other);
+      if(other == name || !reference.active()) continue;
+      const double km = SurveyGeometry::distance(station.position(), reference.position());
+      if(km <= options.radiusKm) neighbours.emplace_back(km, other);
     }
-    std::sort(neighbours.begin(), neighbours.end());
-    if(neighbours.size() > options.neighbours) neighbours.resize(options.neighbours);
+    const auto count = std::min<std::size_t>(neighbours.size(), options.neighbours);
+    std::partial_sort(neighbours.begin(), neighbours.begin() + count, neighbours.end());
+    neighbours.resize(count);
+    prepare(name);
+    for(const auto &other : neighbours) {
+      if(cancelled()) return {{}, 0, true};
+      prepare(other.second);
+    }
     for(unsigned c = 0; c < options.components.size(); ++c) if(options.components[c]) {
+      if(cancelled()) return {{}, 0, true};
       const auto &curve = curves.at(name)[c]; const bool tipper = c >= 2;
       std::map<double, double> rhoScores; std::string rhoStatus = "Disabled.";
       if(options.criteria[0] && tipper) rhoStatus = "Rho+ does not apply to tippers.";
@@ -151,6 +169,7 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
         }
       } catch(const std::exception &e) { rhoStatus = e.what(); }
       for(unsigned i = 0; i < curve.size(); ++i) {
+        if(i % 64 == 0 && cancelled()) return {{}, 0, true};
         const auto &s = curve[i]; if(!std::isfinite(s.value[0]) && !std::isfinite(s.value[1])) continue;
         Point point; point.station = name; point.component = std::array<RealDataType, 4>{{RealZxy, RealZyx, RealTzx, RealTzy}}[c]; point.frequency = s.frequency;
         point.details.fill("Disabled."); point.details[0] = rhoStatus;
@@ -213,8 +232,9 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
         result.points.push_back(std::move(point));
       }
     }
+    ++done;
   }
-  if(progress && !progress(done, targets.size())) { result.points.clear(); result.cancelled = true; }
+  if(cancelled()) return {{}, 0, true};
   return result;
 }
 

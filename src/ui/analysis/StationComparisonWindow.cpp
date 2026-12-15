@@ -45,38 +45,35 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   setWindowTitle(tr("Neighbouring stations"));
   resize(1180, 760);
   auto *layout = new QVBoxLayout(this);
-  auto *controls = new QHBoxLayout;
-  controls->addWidget(new QLabel(tr("Reference"), this));
+
   anchor = new QComboBox(this);
   anchor->setObjectName("compareAnchor");
   referenceLabel = new QLabel(this);
   referenceLabel->setObjectName("compareReference");
   referenceLabel->setToolTip(tr("Select the reference station in the main station table."));
-  if(sharedMap) { anchor->hide(); controls->addWidget(referenceLabel); }
-  else { referenceLabel->hide(); controls->addWidget(anchor); }
+  if (sharedMap) anchor->hide(); else referenceLabel->hide();
   count = new QSpinBox(this);
   count->setObjectName("compareCount");
   count->setRange(1, 100);
   count->setValue(5);
-  controls->addWidget(count);
+
   auto *nearest = new QPushButton(tr("Nearest"), this);
   nearest->setObjectName("compareNearest");
-  controls->addWidget(nearest);
+
   nearest->setToolTip(
       tr("Select the reference and this many nearest enabled neighbours, using WGS84 geodesic distance. "
          "Stations without geographic positions can still be checked manually."));
   family = new QComboBox(this);
   family->setObjectName("compareFamily");
   family->addItems({tr("Resistivity / phase"), tr("Tipper"), tr("Phase tensor")});
-  controls->addWidget(family);
+
   component = new QComboBox(this);
   component->setObjectName("compareComponent");
   populateComponents(family->currentIndex());
-  controls->addWidget(component);
+
   errors = new QCheckBox(tr("Errors"), this);
   errors->setObjectName("compareErrors");
-  controls->addWidget(errors);
-  controls->addStretch();
+
   auto *splitter = new QSplitter(this);
   layout->addWidget(splitter, 1);
   auto *left = new QWidget(splitter);
@@ -157,7 +154,9 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
       }
     });
   }
-  addToolGroup(tr("Comparison tools"), tr("Stations and curves"), controls);
+  QWidget *reference = sharedMap ? static_cast<QWidget *>(referenceLabel) : anchor;
+  addToolGroup(tr("Comparison tools"), tr("Stations"), {{tr("Reference"), reference}, {tr("Neighbours"), count}, nearest});
+  addToolGroup(tr("Comparison tools"), tr("Curves"), {family, component, errors});
   setStateRefresh([this] { rebuild(); });
   connect(anchor, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { emit stationActivated(anchor->currentText()); });
 }
@@ -185,22 +184,36 @@ void StationComparisonWindow::setSharedMapActive(bool active, const SurveyCoordi
     sharedInteraction.deactivate();
     return;
   }
+  const bool reproject = !sharedInteraction.active() || sharedCoordinates.description() != coordinates.description();
   if(!sharedInteraction.activate()) return;
   sharedCoordinates = coordinates;
+  if (reproject) projectSites(coordinates);
   sharedInteraction.configure(QCP::iSelectPlottables);
   updateSharedMap();
+}
+void StationComparisonWindow::projectSites(const SurveyCoordinates &coordinates) {
+  sitePositions.clear();
+  if (!survey) return;
+  // The anchor list and geographic_locations() both follow survey station order.
+  try {
+    const auto points = coordinates.transform(survey->geographic_locations(), SurveyCoordinates::InvalidPosition::MarkMissing);
+    for (unsigned i = 0; i < points.size(); ++i) {
+      const auto &p = points[i];
+      if (coordinates.utm ? std::isfinite(p[0]) && std::isfinite(p[1]) : located(p))
+        sitePositions.insert(anchor->itemText(i), QPointF(p[1], p[0]));
+    }
+  } catch (const std::exception &) {
+    // Curves remain available if the map frame itself is invalid.
+  }
 }
 void StationComparisonWindow::updateSharedMap() {
   if(!sharedInteraction.active() || !overlay) return;
   overlay->stations.clear();
   if(survey) for(int i = 0; i < stations->count(); ++i) {
     const auto *item = stations->item(i); const auto name = item->data(Qt::UserRole).toString();
-    const auto &station = survey->get_station_data(name.toStdString());
-    if(!located(station.position())) continue;
-    try {
-      const auto p = sharedCoordinates.transform({station.position()}).front();
-      overlay->stations.push_back({name, QPointF(p[1], p[0]), item->foreground().color(), item->checkState() == Qt::Checked});
-    } catch(const std::exception &) {}
+    const auto p = sitePositions.constFind(name);
+    if (p != sitePositions.cend())
+      overlay->stations.push_back({name, p.value(), item->foreground().color(), item->checkState() == Qt::Checked});
   }
   overlay->setVisible(true); sharedMap->replot(QCustomPlot::rpQueuedReplot);
 }
@@ -216,6 +229,9 @@ void StationComparisonWindow::setData(std::shared_ptr<MTSurveyData> data, const 
         anchor->addItem(QString::fromStdString(name));
     anchor->setCurrentIndex(std::max(0, anchor->findText(previous)));
   }
+  if (map && survey) projectSites(survey->coordinates());
+  else if (sharedInteraction.active()) projectSites(sharedCoordinates);
+  else sitePositions.clear();
   if (changed)
     stations->clear();
   rebuild();
@@ -354,26 +370,24 @@ void StationComparisonWindow::draw() {
   const auto names = survey->get_stations_names();
   for (int i = 0; i < stations->count(); ++i) {
     auto *item = stations->item(i);
-    const auto name = item->data(Qt::UserRole).toString().toStdString();
+    const auto label = item->data(Qt::UserRole).toString();
+    const auto name = label.toStdString();
     const auto &station = survey->get_station_data(name);
     const bool on = item->checkState() == Qt::Checked && station.active();
     const auto color = stationColor(int(std::lower_bound(names.begin(), names.end(), name) - names.begin()));
     item->setForeground(on ? color : QColor(Qt::gray));
-    if (map && located(station.position()))
-      try {
-        auto p = coordinates.transform({station.position()}).front();
-        if (!coordinates.utm && located(origin))
-          p[1] = origin[1] + std::remainder(p[1] - origin[1], 360.);
-        eastMin=std::min(eastMin,p[1]);eastMax=std::max(eastMax,p[1]);
-        northMin=std::min(northMin,p[0]);northMax=std::max(northMax,p[0]);
-        auto *g = map->addGraph();
-        g->setName(QString::fromStdString(name));
-        g->setData(QVector<double>{p[1]}, QVector<double>{p[0]});
-        g->setLineStyle(QCPGraph::lsNone);
-        g->setScatterStyle(
-            QCPScatterStyle(QCPScatterStyle::ssDisc, on ? color : QColor(Qt::gray), on ? 8 : 5));
-      } catch (const std::exception &) {
-      }
+    if (map && sitePositions.contains(label)) {
+      auto p = sitePositions.value(label);
+      if (!coordinates.utm && located(origin))
+        p.setX(origin[1] + std::remainder(p.x() - origin[1], 360.));
+      eastMin = std::min(eastMin, p.x()); eastMax = std::max(eastMax, p.x());
+      northMin = std::min(northMin, p.y()); northMax = std::max(northMax, p.y());
+      auto *g = map->addGraph();
+      g->setName(label);
+      g->setData(QVector<double>{p.x()}, QVector<double>{p.y()});
+      g->setLineStyle(QCPGraph::lsNone);
+      g->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssDisc, on ? color : QColor(Qt::gray), on ? 8 : 5));
+    }
     if (!on)
       continue;
     ++visible;

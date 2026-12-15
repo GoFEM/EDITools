@@ -54,29 +54,78 @@ std::shared_ptr<MTSurveyData> fixture(const QString &directory) {
   survey->get_station_data("C").set_position({10., 179., 300.});
   return survey;
 }
+void decimationChecks(const MTSurveyData &source) {
+  auto survey = std::make_shared<MTSurveyData>(source);
+  auto &station = survey->get_station_data("A");
+  station.set_size(5);
+  station.set_frequencies({1., 2., 3., 4., 5.});
+  for (const auto &[type, column] : type_to_column_table)
+    for (unsigned i = 0; i < station.frequencies().size(); ++i) {
+      const double value = 10. * int(type) + station.frequencies()[i];
+      station.set_scalar(type, i, value, value / 100.);
+    }
+  station.set_data_mask(RealZxy, 2., false);
+  station.set_data_mask(RealTzy, 4., false);
+  station.set_data_mask(PTxx, 3., false);
+
+  SurveyHistory history;
+  history.reset(survey);
+  const auto verify = [&](const dvector &frequencies) {
+    check(station.frequencies() == frequencies, "Decimation changed the frequency order");
+    const auto mask = [&](double disabled) {
+      std::vector<bool> flags;
+      for (double frequency : frequencies) flags.push_back(frequency != disabled);
+      return flags;
+    };
+    check(station.impedance_mask()[1] == mask(2.) && station.tipper_mask()[1] == mask(4.) &&
+          station.phase_tensor_mask()[0] == mask(3.), "Decimation misplaced a mask");
+    auto unmasked = station;
+    for (const auto &[type, column] : type_to_column_table) {
+      unmasked.mask_type(type, true);
+      for (unsigned i = 0; i < frequencies.size(); ++i) {
+        const double expected = 10. * int(type) + frequencies[i];
+        double value, error;
+        check(unmasked.scalar_value(type, i, value, error) && value == expected && error == expected / 100.,
+              "Decimation lost a value or its uncertainty");
+      }
+    }
+    check(!history.recordStations("No change", {"A", "B", "C"}), "Decimation left the history baseline out of sync");
+  };
+  survey->decimate();
+  check(history.recordDecimation("Decimate"), "Decimation was not recorded");
+  verify({1., 3., 5.});
+  history.stack().undo();
+  verify({1., 2., 3., 4., 5.});
+  history.stack().redo();
+  verify({1., 3., 5.});
+}
 void historyChecks(const std::shared_ptr<MTSurveyData> &survey) {
   const auto *stationAddress = &survey->get_station_data("A");
   int restored = 0;
   SurveyHistory history([&] { ++restored; });
   history.reset(survey);
   const auto masks = survey->get_station_data("A").impedance_mask();
-  check(!history.record("No change") && history.stack().count() == 0, "No-op pollutes history");
+  check(!history.recordTerrain("No change") && history.stack().count() == 0, "No-op pollutes history");
   survey->get_station_data("A").set_data_mask(RealZxy, 1., false, true);
-  history.record("Masks");
+  const auto originalSnapshot = history.snapshot();
+  check(history.recordMasks("Masks", {"A"}), "Mask change was not recorded");
+  check(!history.recordMasks("No masks changed"), "Empty mask transaction was recorded");
+  check(history.snapshot() != originalSnapshot && originalSnapshot->get_station_data("A").impedance_mask() == masks,
+        "Editing mutated an analysis snapshot");
   const auto masked = survey->get_station_data("A").impedance_mask();
   double v, e;
   survey->get_station_data("A").scalar_value(RealZxy, 1, v, e);
   const double originalError = e;
   survey->set_error_floor(.2);
-  history.record("Errors");
+  history.recordErrorFloor("Errors");
   survey->set_coordinates(SurveyCoordinates::calculate(survey->geographic_locations(), 60, true, true));
-  history.record("Coordinates");
+  history.recordCoordinates("Coordinates");
   survey->rename_station("C", "RENAMED");
-  history.record("Rename");
+  history.recordRename("Rename", "C", "RENAMED");
   survey->remove_station("B");
-  history.record("Delete");
+  history.recordStations("Delete", {"B"});
   survey->decimate();
-  history.record("Decimate");
+  history.recordDecimation("Decimate");
   check(history.stack().count() == 6, "Edit transaction count wrong");
   history.stack().undo();
   check(survey->get_station_data("A").frequencies().size() == 2, "Undo decimation lost data");
@@ -96,14 +145,14 @@ void historyChecks(const std::shared_ptr<MTSurveyData> &survey) {
   history.stack().redo();
   check(survey->get_station_data("A").impedance_mask() == masked, "Redo masks failed");
   survey->set_active_flag("B", false);
-  history.record("Disable");
+  history.recordActivity("Disable");
   check(!history.stack().canRedo() && history.stack().count() == 2, "New edit did not discard redo branch");
   const auto original = history.original();
   check(original->is_active("B") && original->get_station_data("A").impedance_mask() == masks,
         "Original survey mutated");
   for (int i = 0; i < 25; ++i) {
     survey->set_active_flag("B", i % 2 == 0);
-    history.record("Activity");
+    history.recordActivity("Activity");
   }
   check(history.stack().count() == 20, "History limit ignored");
   *survey = *original;
@@ -112,11 +161,19 @@ void historyChecks(const std::shared_ptr<MTSurveyData> &survey) {
   auto grid = std::make_shared<Topography::Grid>();
   survey->topography().grid = grid;
   survey->topography().style.opacity = .4;
-  history.record("Terrain");
+  const auto before = survey->get_station_data("A").position();
+  auto elevated = before;
+  elevated[2] = 672.;
+  survey->get_station_data("A").set_position(elevated);
+  check(history.recordTerrain("Terrain"), "Terrain edit was not recorded");
+  check(!history.recordTerrain("Unchanged terrain"), "No-op terrain edit added an undo step");
   history.stack().undo();
-  check(!survey->topography().grid, "Undo terrain failed");
+  const auto height = survey->get_station_data("A").position()[2];
+  check(!survey->topography().grid && (height == before[2] || (std::isnan(height) && std::isnan(before[2]))),
+        "Undo terrain or elevation failed");
   history.stack().redo();
-  check(survey->topography().grid == grid && survey->topography().style.opacity == .4,
+  check(survey->topography().grid == grid && survey->topography().style.opacity == .4 &&
+        survey->get_station_data("A").position()[2] == 672.,
         "Redo copied or changed immutable terrain");
   survey->restore(*original);
   history.reset(survey);
@@ -382,6 +439,7 @@ int main(int argc, char **argv) {
     QTemporaryDir directory;
     check(directory.isValid(), "Temporary directory failed");
     auto survey = fixture(directory.path());
+    decimationChecks(*survey);
     historyChecks(survey);
     exportChecks(survey);
     transferFunctionErrors();

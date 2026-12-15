@@ -1,6 +1,7 @@
 #pragma once
 #include "core/AutoMask.h"
 class QWidget;
+class SurveyHistory;
 
 // Review a single analysis pass, then apply checked candidates. Caller records history.
 bool reviewAutoMasks(QWidget *parent, MTSurveyData &survey, const std::set<std::string> &selected,
@@ -13,7 +14,8 @@ bool reviewAutoMasks(QWidget *parent, MTSurveyData &survey, const std::set<std::
 class AutoMaskReview : public WorkspaceView {
 public:
   AutoMaskReview(QWidget *parent, std::shared_ptr<MTSurveyData> survey, std::set<std::string> selected,
-                 bool link, const AutoMask::Options &options, bool paired, std::function<void()> changed);
+                 bool link, const AutoMask::Options &options, bool paired, std::function<void()> changed,
+                 SurveyHistory *history = nullptr);
   ~AutoMaskReview() override;
   void setData(std::shared_ptr<MTSurveyData> survey);
   AutoMask::Options options() const;

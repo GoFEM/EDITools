@@ -61,10 +61,16 @@ add_library(editools_ui STATIC
   app/MainWindow.cpp
   app/MainWindow.h
   app/MainWindow.ui
+  app/MainWindowRibbon.cpp
   app/MainWindowView.cpp
-  app/MainWindowWorkspace.cpp
+  app/WorkspaceController.cpp
+  app/WorkspaceController.h
   app/ProjectFile.cpp
   app/ProjectFile.h
+  app/ProjectSession.cpp
+  app/ProjectSession.h
+  app/StationNavigator.cpp
+  app/StationNavigator.h
   ui/FileLabels.h
   ui/SurveyReport.cpp
   ui/SurveyReport.h
@@ -79,8 +85,13 @@ add_library(editools_ui STATIC
   ui/analysis/PeriodMapWindow.h
   ui/analysis/PolarityWindow.cpp
   ui/analysis/PolarityWindow.h
-  ui/analysis/ProfileWindow.cpp
-  ui/analysis/ProfileWindow.h
+  ui/analysis/profile/ProfileWindowImpl.h
+  ui/analysis/profile/ProfileControls.cpp
+  ui/analysis/profile/ProfileDisplay.cpp
+  ui/analysis/profile/ProfileMap.cpp
+  ui/analysis/profile/ProfileExport.cpp
+  ui/analysis/profile/ProfileWindow.cpp
+  ui/analysis/profile/ProfileWindow.h
   ui/analysis/StationComparisonWindow.cpp
   ui/analysis/StationComparisonWindow.h
   ui/dialogs/EDIImportDialog.cpp
@@ -108,6 +119,8 @@ add_library(editools_ui STATIC
   ui/maps/SharedMapInteraction.h
   ui/maps/TopographyLayer.cpp
   ui/maps/TopographyLayer.h
+  ui/masking/AutoMaskJob.cpp
+  ui/masking/AutoMaskJob.h
   ui/masking/AutoMaskDialog.cpp
   ui/masking/AutoMaskDialog.h
   ui/masking/AutoMaskSettings.cpp

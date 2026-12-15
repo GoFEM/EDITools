@@ -1,7 +1,6 @@
 #include "app/MainWindow.h"
 #include "ui_MainWindow.h"
 #include "ui/plots/RhoPlusOverlay.h"
-#include "ui/workspace/StationListDelegate.h"
 #include "ui/workspace/TFViewControls.h"
 #include <QSignalBlocker>
 #include <algorithm>
@@ -40,8 +39,8 @@ void MainWindow::fitViewRange(int index)
 {
   if(index == 0) {
     const auto *item = ui->stationList->currentItem();
-    if(!mtSurvey || !item) return;
-    const auto &frequencies = mtSurvey->get_station_data(item->text(0).toStdString()).frequencies();
+    if(!session.survey || !item) return;
+    const auto &frequencies = session.survey->get_station_data(item->text(0).toStdString()).frequencies();
     if(frequencies.empty()) return;
     const auto bounds = std::minmax_element(frequencies.begin(), frequencies.end());
     if(*bounds.first > 0. && std::isfinite(*bounds.second))
@@ -60,24 +59,4 @@ void MainWindow::applyViewStyle()
 {
   for(auto &plot: plotHandlers) plot->set_view_style(viewControls->style());
   rhoPlusOverlay->set_colors(viewControls->style().colors);
-}
-
-void MainWindow::updateStationDetails()
-{
-  if(!mtSurvey) return;
-  const QSignalBlocker blocker(ui->stationList);
-  const bool sorting = ui->stationList->isSortingEnabled();
-  ui->stationList->setSortingEnabled(false);
-  for(int i = 0; i < ui->stationList->topLevelItemCount(); ++i) {
-    auto *item = ui->stationList->topLevelItem(i);
-    const auto count = mtSurvey->get_station_data(item->text(0).toStdString()).frequencies().size();
-    item->setData(0, StationListDelegate::PeriodCount, qulonglong(count));
-    item->setData(1, Qt::DisplayRole, qulonglong(count));
-    item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-    const auto details = tr("%1\n%2 periods\n%3\n%4").arg(item->text(0)).arg(count)
-      .arg(item->data(0, StationListDelegate::Coordinates).toString(), item->data(0, StationListDelegate::CoordinateReference).toString());
-    for(int column = 0; column < 4; ++column) item->setToolTip(column, details);
-    item->setData(0, Qt::AccessibleTextRole, details);
-  }
-  ui->stationList->setSortingEnabled(sorting);
 }

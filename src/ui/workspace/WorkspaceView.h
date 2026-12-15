@@ -10,7 +10,6 @@
 #include <memory>
 #include <string>
 
-class QLayout;
 class QAbstractButton;
 class QTabWidget;
 class QComboBox;
@@ -37,7 +36,15 @@ public:
   QList<QWidget *> centralMaps() const;
   virtual SurveyCoordinates centralMapCoordinates() const { return {}; }
   std::vector<CommandRibbon::Page> toolPages() const;
-  void addToolGroup(const QString &page, const QString &title, QLayout *controls);
+  struct Tool {
+    Tool(QWidget *widget) : widget(widget) {}
+    Tool(const QString &label, QWidget *widget, const QString &help = {})
+        : widget(widget), label(label), help(help) {}
+    QWidget *widget;
+    QString label, help;
+  };
+  using Tools = std::vector<Tool>;
+  void addToolGroup(const QString &page, const QString &title, const Tools &tools);
   void setToolVisible(QWidget *control, bool visible);
   void setStateRefresh(std::function<void()> refresh) { refreshState = std::move(refresh); }
   virtual QJsonObject saveViewState() const;
@@ -49,9 +56,9 @@ public:
   template <class T> T *control(const QString &name) const {
     if (auto *found = findChild<T *>(name))
       return found;
-    for (const auto &page : pages)
-      if (page.widget)
-        if (auto *found = page.widget->findChild<T *>(name))
+    for (const auto &group : groups)
+      if (group.widget)
+        if (auto *found = group.widget->findChild<T *>(name))
           return found;
     for (const auto &map : sharedMaps)
       if (map) {
@@ -83,11 +90,11 @@ private:
   QJsonObject pendingPlotRanges;
   QList<QPointer<QWidget>> sharedMaps;
   QPointer<QComboBox> sharedMapChoice;
-  struct ToolPage {
-    QString title;
+  struct ToolGroup {
+    QString page, title;
     QPointer<QWidget> widget;
   };
-  std::vector<ToolPage> pages;
+  std::vector<ToolGroup> groups;
   QList<QPointer<QWidget>> editors;
   QHash<QWidget *, QPointer<QWidget>> containers;
   QHash<QString, QPointer<QAbstractButton>> exports;

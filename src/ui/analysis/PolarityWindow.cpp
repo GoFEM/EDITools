@@ -19,24 +19,22 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
   setWindowTitle(tr("Polarity review"));
   resize(1100, 720);
   auto *layout = new QVBoxLayout(this);
-  auto *controls = new QHBoxLayout;
-  layout->addLayout(controls);
-  controls->addWidget(new QLabel(tr("Neighbours"), this));
+
   neighbours = new QSpinBox(this); neighbours->setRange(3, 20); neighbours->setValue(5);
   neighbours->setKeyboardTracking(false);
-  neighbours->setObjectName("polarityNeighbours"); controls->addWidget(neighbours);
+  neighbours->setObjectName("polarityNeighbours");
   neighbours->setToolTip(tr("Compare this many nearest enabled stations within the distance limit. Coordinates must use the same x/y convention. A survey-wide reversal cannot be identified from neighbours."));
-  controls->addWidget(new QLabel(tr("Max distance"), this));
+
   radius = new QDoubleSpinBox(this); radius->setRange(.1, 20000.); radius->setValue(100.); radius->setSuffix(tr(" km"));
   radius->setKeyboardTracking(false);
-  radius->setObjectName("polarityRadius"); controls->addWidget(radius);
+  radius->setObjectName("polarityRadius");
   radius->setToolTip(tr("Maximum WGS84 geodesic distance. Stations without positions can be corrected manually but cannot be compared automatically."));
-  controls->addWidget(new QLabel(tr("Tolerance"), this));
+
   tolerance = new QDoubleSpinBox(this); tolerance->setRange(1., 60.); tolerance->setValue(30.); tolerance->setSuffix(tr("°"));
   tolerance->setKeyboardTracking(false);
-  tolerance->setObjectName("polarityTolerance"); controls->addWidget(tolerance);
+  tolerance->setObjectName("polarityTolerance");
   tolerance->setToolTip(tr("Maximum circular phase difference from a neighbour consensus, after a possible 180° reversal. At least 3 neighbours and 75% agreement are required per period. A candidate needs at least 3 matched periods, 60% coverage of usable periods and 80% reversed matches. SNR must be at least 3; periods must match within 0.1%, without interpolation."));
-  controls->addStretch();
+
   auto *notice = new QLabel(tr("Candidates need review: real structure and coordinate conventions can also reverse phases."), this);
   notice->setWordWrap(true); layout->addWidget(notice);
   auto *splitter = new QSplitter(this); layout->addWidget(splitter, 1);
@@ -65,8 +63,7 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
     plot->setToolTip(tr("Raw phases in [-180°, 180°], without the main plot's 180° phase wrapping. Grey crosses show the local consensus. Preview changes only the selected field-channel signs."));
   }
   splitter->setSizes({360, 740}); splitter->setStretchFactor(1, 1);
-  auto *corrections = new QHBoxLayout; layout->addLayout(corrections);
-  corrections->addWidget(new QLabel(tr("Reverse"), this));
+
   const QStringList names{"Ex", "Ey", "Hx", "Hy", "Hz"};
   const QStringList help{
     tr("Reverse Zxx and Zxy at all periods. Tippers and phase tensor stay unchanged."),
@@ -76,15 +73,15 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
     tr("Reverse both tippers at all periods. Impedance and phase tensor stay unchanged.")};
   for(unsigned c = 0; c < channels.size(); ++c) {
     channels[c] = new QCheckBox(names[c], this); channels[c]->setObjectName("polarity" + names[c]);
-    channels[c]->setToolTip(help[c]); corrections->addWidget(channels[c]);
+    channels[c]->setToolTip(help[c]);
     connect(channels[c], &QCheckBox::toggled, this, [this] { preview(); });
   }
   suggestion = new QPushButton(tr("Suggest Ex / Ey"), this);
-  suggestion->setObjectName("polaritySuggest"); corrections->addWidget(suggestion);
+  suggestion->setObjectName("polaritySuggest");
   suggestion->setToolTip(tr("Preview an electric-channel correction for flagged rows. Off-diagonal phases alone cannot distinguish an electric reversal from a magnetic reversal. Confirm the wiring/convention before applying; Hz is not detected automatically."));
-  corrections->addStretch();
+
   applyButton = new QPushButton(tr("Apply to station"), this);
-  applyButton->setObjectName("polarityApply"); corrections->addWidget(applyButton);
+  applyButton->setObjectName("polarityApply");
   applyButton->setToolTip(tr("Apply these channel reversals to every stored period, including masked values. Errors, error floors and masks are preserved. Original input files and calculated responses are untouched. Use the main Undo command to restore the station."));
   status = new QLabel(this); status->setObjectName("polarityStatus"); status->setWordWrap(true); layout->addWidget(status);
   connect(stations, &QTableWidget::currentCellChanged, this, [this] { select(); });
@@ -100,8 +97,10 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
   });
   connect(applyButton, &QPushButton::clicked, this, [this] { apply(); });
   select();
-  addToolGroup(tr("Polarity tools"), tr("Neighbour analysis"), controls);
-  addToolGroup(tr("Polarity tools"), tr("Preview and apply"), corrections);
+  addToolGroup(tr("Polarity tools"), tr("Neighbour analysis"),
+               {{tr("Neighbours"), neighbours}, {tr("Max distance"), radius}, {tr("Tolerance"), tolerance}});
+  addToolGroup(tr("Polarity tools"), tr("Reverse channels"), Tools(channels.begin(), channels.end()));
+  addToolGroup(tr("Polarity tools"), tr("Preview and apply"), {suggestion, applyButton});
   setStateRefresh([this] { analyse(); });
 
 }
@@ -192,7 +191,7 @@ void PolarityWindow::apply() {
   QStringList reversed;
   for(auto *channel : channels) if(channel->isChecked()) reversed << channel->text();
   survey->get_station_data(name).reverse_polarity(selection());
-  const bool recorded = history.record(tr("Reverse %1: %2").arg(QString::fromStdString(name), reversed.join(", ")));
+  const bool recorded = history.recordStations(tr("Reverse %1: %2").arg(QString::fromStdString(name), reversed.join(", ")), {name});
   analyse();
   if(recorded && changed) changed();
   if(!recorded) status->setText(tr("No stored values changed."));

@@ -6,7 +6,6 @@
 #include "core/MTSurveyData.h"
 #include "ui/workspace/SurveyHistory.h"
 #include <QAction>
-#include <QApplication>
 #include <QLabel>
 #include <QMainWindow>
 #include <QProgressDialog>
@@ -33,13 +32,13 @@ AutoMaskWorkflow::AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
   for(unsigned k = 0; k < criteria.size(); ++k) {
     criteria[k] = action(("actionAuto_mask_check" + QString::number(k)).toUtf8().constData(), names[k], help[k], true);
     criteria[k]->setChecked(options.criteria[k]);
-    connect(criteria[k], &QAction::toggled, this, [this, k](bool on) { options.criteria[k] = on; refresh(); });
+    connect(criteria[k], &QAction::toggled, this, [this, k](bool on) { options.criteria[k] = on; optionsChanged(); });
   }
   const QStringList labels{"XY", "YX", "Tzx", "Tzy"};
   for(unsigned c = 0; c < components.size(); ++c) {
     components[c] = action(("actionAuto_mask_" + labels[c]).toUtf8().constData(), labels[c], tr("Include %1 in auto-masking. Independent of plot visibility; real and imaginary parts share a mask.").arg(labels[c]), true);
     components[c]->setChecked(options.components[c]);
-    connect(components[c], &QAction::toggled, this, [this, c](bool on) { options.components[c] = on; refresh(); });
+    connect(components[c], &QAction::toggled, this, [this, c](bool on) { options.components[c] = on; optionsChanged(); });
   }
   status = new QLabel(&window); status->setObjectName("autoMaskStatus"); window.statusBar()->addPermanentWidget(status);
   timer = new QTimer(this); timer->setSingleShot(true); timer->setInterval(120);
@@ -55,7 +54,7 @@ AutoMaskWorkflow::AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
   connect(batch, &QAction::triggered, this, &AutoMaskWorkflow::applySelected);
   settingsWorkspace = new WorkspaceView(&window); settingsWorkspace->hide(); settingsWorkspace->setEmbedded();
   settingsEditor = new AutoMaskSettings(options, *settingsWorkspace);
-  connect(settingsEditor, &AutoMaskSettings::changed, this, [this] { options = settingsEditor->options(); syncOptions(); refresh(); });
+  connect(settingsEditor, &AutoMaskSettings::changed, this, [this] { options = settingsEditor->options(); syncOptions(); optionsChanged(); });
   settingsWorkspace->setStateRefresh([this] { emit settingsEditor->changed(); });
 
   refresh();
@@ -64,6 +63,7 @@ void AutoMaskWorkflow::setData(std::shared_ptr<MTSurveyData> data, const QString
   survey = std::move(data); current = station.toStdString(); refresh();
 }
 void AutoMaskWorkflow::setSelection(std::set<std::string> stations, int row, int rowCount) {
+  if(busy && selected != stations) refresh();
   selected = std::move(stations);
   hasPrevious = row > 0;
   hasNext = row >= 0 && row + 1 < rowCount;
@@ -78,13 +78,20 @@ void AutoMaskWorkflow::paint(const AutoMask::Edits &edits) {
   const std::vector<std::pair<RealDataType, double>> empty;
   for(const auto &plot : plots) plot->set_mask_preview(found == edits.end() ? empty : found->second);
 }
+void AutoMaskWorkflow::optionsChanged() {
+  previews.clear();
+  settingsEditor->setOptions(options);
+  refresh();
+}
 void AutoMaskWorkflow::refresh() {
-  if(settingsEditor) settingsEditor->setOptions(options);
-  ++revision; timer->stop(); pending.clear(); paint({}); updateActions();
+  job.cancel();
+  busy = false;
+  timer->stop(); pending.clear(); paint({}); updateActions();
+  if(!preview->isChecked() || !survey) { snapshot.reset(); previews.clear(); }
   status->setText(current.empty() ? QString() : preview->isChecked() ?
     tr("Auto mask · %1: pending").arg(QString::fromStdString(current)) : tr("Station: %1").arg(QString::fromStdString(current)));
   status->setToolTip(QString());
-  if(preview->isChecked() && survey && survey->is_station_present(current) && !busy) timer->start();
+  if(preview->isChecked() && survey && survey->is_station_present(current)) timer->start();
 }
 void AutoMaskWorkflow::updateActions() {
   const bool hasData = survey && survey->n_stations(), hasCurrent = hasData && survey->is_station_present(current);
@@ -100,8 +107,25 @@ void AutoMaskWorkflow::updateActions() {
 }
 void AutoMaskWorkflow::analyseCurrent() {
   if(!preview->isChecked() || !survey || !survey->is_station_present(current)) return;
-  try {
-    const auto result = AutoMask::analyse(*survey, {current}, options);
+  const auto data = history.snapshot();
+  if(!data) return;
+  if(snapshot != data) { snapshot = data; previews.clear(); }
+  const auto key = QString::fromStdString(current);
+  if(const auto *cached = previews.object(key)) { present(*cached); return; }
+  job.start(data, {current}, options, [this, key, data](AutoMaskJob::Outcome outcome) {
+    if(data != history.snapshot()) { refresh(); return; }
+    if(outcome.result.cancelled) return;
+    if(!outcome.error.isEmpty()) {
+      status->setText(tr("Auto mask: unavailable")); status->setToolTip(outcome.error);
+      return;
+    }
+    present(outcome.result);
+    // Bound the cache by assessed samples, not station count.
+    const auto cost = std::max<qsizetype>(1, outcome.result.points.size());
+    previews.insert(key, new AutoMask::Result(std::move(outcome.result)), cost);
+  });
+}
+void AutoMaskWorkflow::present(const AutoMask::Result &result) {
     std::vector<bool> checked; QStringList reasons;
     for(const auto &p : result.points) {
       checked.push_back(p.candidate);
@@ -111,39 +135,44 @@ void AutoMaskWorkflow::analyseCurrent() {
         reasons << tr("%1 · %2 s: %3").arg(AutoMask::componentName(p.component)).arg(1./p.frequency, 0, 'g', 6).arg(flags.join(", "));
       }
     }
-    pending = AutoMask::maskPlan(*survey, result.points, checked, pair->isChecked(), link->isChecked());
+    pending = AutoMask::maskPlan(*snapshot, result.points, checked, pair->isChecked(), link->isChecked());
     paint(pending); status->setText(tr("Auto mask · %1: %n candidate(s)", nullptr, std::count(checked.begin(), checked.end(), true)).arg(QString::fromStdString(current)));
     status->setToolTip(reasons.isEmpty() ? tr("No candidates with the enabled checks. Unsupported tests provide no vote; open Detailed review for scores and reasons.") : reasons.join('\n'));
-  } catch(const std::exception &e) { pending.clear(); paint({}); status->setText(tr("Auto mask: unavailable")); status->setToolTip(QString::fromUtf8(e.what())); }
   updateActions();
 }
 void AutoMaskWorkflow::applyCurrent(bool advance) {
   if(!apply->isEnabled() || !survey || pending.empty()) return;
-  timer->stop(); const auto edits = pending; pending.clear();
-  AutoMask::apply(*survey, edits); history.record(tr("Auto masking"));
+  if(snapshot != history.snapshot()) { refresh(); return; }
+  timer->stop(); const auto edits = std::move(pending);
+  AutoMask::apply(*survey, edits); history.recordMasks(tr("Auto masking"), {current});
   emit masksApplied();
   if(advance) emit navigateRequested(1);
 }
 void AutoMaskWorkflow::applySelected() {
   if(!batch->isEnabled() || !survey) return;
-  timer->stop(); busy = true; updateActions();
-  const auto generation = revision; const auto data = survey; const MTSurveyData snapshot(*data); const auto targets = selected;
-  QProgressDialog progress(tr("Analyzing selected sites…"), tr("Cancel"), 0, targets.size(), &window);
-  progress.setObjectName("autoMaskBatchProgress"); progress.setWindowModality(Qt::ApplicationModal); progress.setMinimumDuration(0);
-  progress.setAutoClose(false); progress.setAutoReset(false);
-  try {
-    const auto result = AutoMask::analyse(snapshot, targets, options, [&](unsigned done, unsigned total) {
-      progress.setMaximum(total); progress.setValue(done); QApplication::processEvents();
-      return !progress.wasCanceled() && generation == revision;
-    });
-    progress.close();
-    if(!result.cancelled && generation == revision) {
-      std::vector<bool> checked; for(const auto &p : result.points) checked.push_back(p.candidate);
-      const auto edits = AutoMask::maskPlan(snapshot, result.points, checked, pair->isChecked(), link->isChecked());
-      if(!edits.empty()) { AutoMask::apply(*data, edits); history.record(tr("Auto masking selected sites")); emit masksApplied(); }
+  const auto data = history.snapshot();
+  if(!data) return;
+  timer->stop();
+  busy = true;
+  updateActions();
+  auto *progress = new QProgressDialog(&window);
+  progress->setObjectName("autoMaskBatchProgress");
+  progress->setLabelText(tr("Analyzing selected sites…"));
+  job.start(data, selected, options, [this, data](AutoMaskJob::Outcome outcome) {
+    busy = false;
+    if(!outcome.error.isEmpty()) window.statusBar()->showMessage(outcome.error, 10000);
+    else if(!outcome.result.cancelled && data == history.snapshot()) {
+      std::vector<bool> checked;
+      for(const auto &point : outcome.result.points) checked.push_back(point.candidate);
+      const auto edits = AutoMask::maskPlan(*data, outcome.result.points, checked, pair->isChecked(), link->isChecked());
+      if(!edits.empty()) {
+        AutoMask::apply(*survey, edits);
+        history.recordMasks(tr("Auto masking selected sites"), selected);
+        emit masksApplied();
+      }
     }
-  } catch(const std::exception &e) { window.statusBar()->showMessage(QString::fromUtf8(e.what()), 10000); }
-  busy = false; refresh();
+    refresh();
+  }, progress);
 }
 void AutoMaskWorkflow::review() { if(survey) emit reviewRequested(); }
 bool AutoMaskWorkflow::pairDiagonals() const { return pair->isChecked(); }

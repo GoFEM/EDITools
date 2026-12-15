@@ -110,9 +110,9 @@ void exportTable(QWidget *parent, QTableWidget *t, const QString &suggestion) {
   }
   out.flush(); if(!file.commit()) QMessageBox::warning(parent,QObject::tr("Export analysis"),file.errorString());
 }
-QCheckBox *visibility(QWidget *parent, QHBoxLayout *row, const QString &text, const char *name, const QColor &color) {
+QCheckBox *visibility(QWidget *parent, const QString &text, const char *name, const QColor &color) {
   auto *box = new QCheckBox(text,parent); box->setObjectName(name); box->setChecked(true);
-  auto palette=box->palette(); palette.setColor(QPalette::WindowText,color); box->setPalette(palette); row->addWidget(box); return box;
+  auto palette=box->palette(); palette.setColor(QPalette::WindowText,color); box->setPalette(palette); return box;
 }
 }
 struct ImpedanceValidityWindow::Impl {
@@ -184,37 +184,35 @@ struct ImpedanceValidityWindow::Impl {
     series.clear(); values->setRowCount(0); draw();
   }
   explicit Impl(ImpedanceValidityWindow *w) : owner(w), plots(w) {
-    auto *layout = new QVBoxLayout(w); auto *controls = new QHBoxLayout;
+    auto *layout = new QVBoxLayout(w);
     station = new QComboBox(w); station->setObjectName("validityStation");
     quantity = quantities(w,"validityQuantity",false);
-    controls->addWidget(new QLabel(QObject::tr("Station:"),w)); controls->addWidget(station,1);
-    controls->addWidget(new QLabel(QObject::tr("Response:"),w)); controls->addWidget(quantity);
+
     density = new QSpinBox(w); density->setObjectName("validityGridDensity"); density->setRange(4,48); density->setValue(12); density->setKeyboardTracking(false);
-    controls->addWidget(ToolTips::label(density,QObject::tr("Grid/decade:"),QObject::tr("Spectral intervals per decade. Rho+ uses bounded least squares with exact interval integrals and both spectral tails, then repeats with twice this density. Increase if the fit is grid-sensitive. Finite-grid results are approximations."))); controls->addWidget(density);
-    layout->addLayout(controls);
-    auto *legend = new QHBoxLayout;
-    showXY=visibility(w,legend,QObject::tr("XY"),"validityXY",PlotColors::componentColors()[1]);
-    showYX=visibility(w,legend,QObject::tr("YX"),"validityYX",PlotColors::componentColors()[2]);
+    ToolTips::set(density, QObject::tr("Spectral intervals per decade. Rho+ uses bounded least squares with exact interval integrals and both spectral tails, then repeats with twice this density. Increase if the fit is grid-sensitive. Finite-grid results are approximations."));
+
+    showXY=visibility(w,QObject::tr("XY"),"validityXY",PlotColors::componentColors()[1]);
+    showYX=visibility(w,QObject::tr("YX"),"validityYX",PlotColors::componentColors()[2]);
     for(auto *box:{showXY,showYX}) ToolTips::set(box,QObject::tr("Show this component's observations, fit and table rows, and include it in masking previews. YX uses −Zyx so its phase can be compared directly with XY."));
-    observed=visibility(w,legend,QObject::tr("Observed"),"validityObserved",QColor("#333333"));
-    response=visibility(w,legend,QObject::tr("Rho+"),"validityRhoPlus",QColor("#333333"));
-    errorBars = new QCheckBox(QObject::tr("Data errors"),w); errorBars->setObjectName("validityErrors"); errorBars->setChecked(true); legend->addWidget(errorBars);
+    observed=visibility(w,QObject::tr("Observed"),"validityObserved",QColor("#333333"));
+    response=visibility(w,QObject::tr("Rho+"),"validityRhoPlus",QColor("#333333"));
+    errorBars = new QCheckBox(QObject::tr("Data errors"),w); errorBars->setObjectName("validityErrors"); errorBars->setChecked(true);
     ToolTips::set(errorBars,QObject::tr("Propagated resistivity and phase errors from the main data, including its error floor. Rho+ does not add or change error floors. Missing or non-positive errors are excluded from fitting and masking."));
     ToolTips::set(response,QObject::tr("Show the fitted rho+ resistivity and phase. This tests consistency with a passive 1-D response, not validity of an arbitrary 3-D impedance. Diagonal components and tensor averages are not generally 1-D. Poor fits can reflect structure, conventions or underestimated errors, not only bad data. Only Apply masks changes observations' masks."));
-    legend->addStretch(); auto *run=new QPushButton(QObject::tr("Recheck"),w); run->setObjectName("validityRun"); legend->addWidget(run);
-    auto *csv=new QPushButton(QObject::tr("CSV…"),w); csv->setObjectName("validityCsv"); legend->addWidget(csv); layout->addLayout(legend);
-    auto *maskControls=new QHBoxLayout;
+    auto *run=new QPushButton(QObject::tr("Recheck"),w); run->setObjectName("validityRun");
+    auto *csv=new QPushButton(QObject::tr("CSV…"),w); csv->setObjectName("validityCsv");
+
     threshold=new QDoubleSpinBox(w); threshold->setObjectName("validityMaskThreshold"); threshold->setRange(.5,20.); threshold->setDecimals(1); threshold->setSingleStep(.5); threshold->setValue(3.); threshold->setKeyboardTracking(false);
-    maskControls->addWidget(ToolTips::label(threshold,QObject::tr("Residual threshold (σ):"),QObject::tr("Flag a period if either |r lnρ| or |r φ| exceeds this threshold, using the main data’s propagated resistivity and phase errors. This is relative to measurement errors, not a confidence band around the fitted curve. 2σ is useful for review; 3σ is the default for masking. Each checked XY/YX component of the selected station is fitted and assessed independently."))); maskControls->addWidget(threshold);
-    preview=new QCheckBox(QObject::tr("Preview masks"),w); preview->setObjectName("validityPreviewMasks"); preview->setChecked(true); maskControls->addWidget(preview);
-    apply=new QPushButton(QObject::tr("Apply masks"),w); apply->setObjectName("validityApplyMasks"); apply->setEnabled(false); maskControls->addWidget(apply);
-    applyAll=new QPushButton(QObject::tr("Apply all stations"),w); applyAll->setObjectName("validityApplyAllMasks"); applyAll->setEnabled(false); maskControls->addWidget(applyAll);
-    undo=new QPushButton(QObject::tr("Undo masks"),w); undo->setObjectName("validityUndoMasks"); undo->setEnabled(false); maskControls->addWidget(undo);
+    ToolTips::set(threshold, QObject::tr("Flag a period if either |r lnρ| or |r φ| exceeds this threshold, using the main data’s propagated resistivity and phase errors. This is relative to measurement errors, not a confidence band around the fitted curve. 2σ is useful for review; 3σ is the default for masking. Each checked XY/YX component of the selected station is fitted and assessed independently."));
+    preview=new QCheckBox(QObject::tr("Preview masks"),w); preview->setObjectName("validityPreviewMasks"); preview->setChecked(true);
+    apply=new QPushButton(QObject::tr("Apply masks"),w); apply->setObjectName("validityApplyMasks"); apply->setEnabled(false);
+    applyAll=new QPushButton(QObject::tr("Apply all stations"),w); applyAll->setObjectName("validityApplyAllMasks"); applyAll->setEnabled(false);
+    undo=new QPushButton(QObject::tr("Undo masks"),w); undo->setObjectName("validityUndoMasks"); undo->setEnabled(false);
     ToolTips::set(preview,QObject::tr("Automatically highlight candidates when stations, components or fit settings change. Requires a converged, grid-stable XY/YX fit. Preview never changes masks."));
     ToolTips::set(apply,QObject::tr("Mask the previewed component/periods in one pass, including both resistivity and phase. Each Zxy candidate also masks Zxx; each Zyx candidate also masks Zyy at the same period. Respects Data → Link Z / PT masks; when linked, all PT entries at each candidate period are masked. Tippers are unchanged. No repeated automatic rejection."));
     ToolTips::set(applyAll,QObject::tr("Fit the checked XY/YX components independently at every enabled station using the current threshold, grid density and main-data errors, then apply one masking pass. Zxy also masks Zxx; Zyx also masks Zyy. Disabled stations and unavailable or unstable fits are skipped. Cancel stops the batch without changing any masks. Undo restores the whole batch."));
     ToolTips::set(undo,QObject::tr("Undo the most recent survey edit. When opened from the main window, this uses the shared Edit history, including edits made in other windows."));
-    maskControls->addStretch(); layout->addLayout(maskControls);
+
     maskStatus=new QLabel(w); maskStatus->setObjectName("validityMaskStatus"); maskStatus->setWordWrap(true); layout->addWidget(maskStatus);
     clearPreview();
     auto *split=new QSplitter(Qt::Vertical,w); auto *panels=new QWidget(split); auto *pair=new QHBoxLayout(panels); pair->setContentsMargins(0,0,0,0); pair->addWidget(plots.rho); pair->addWidget(plots.phase);
@@ -243,9 +241,12 @@ struct ImpedanceValidityWindow::Impl {
     QObject::connect(apply,&QPushButton::clicked,w,[this]{ applyMasks(); });
     QObject::connect(undo,&QPushButton::clicked,w,[this]{ undoMasks(); });
     QObject::connect(&history->stack(), &QUndoStack::canUndoChanged, w, [this](bool on) { undo->setEnabled(on); });
-    w->addToolGroup(QObject::tr("Rho+ tools"), QObject::tr("Fit"), controls);
-    w->addToolGroup(QObject::tr("Rho+ tools"), QObject::tr("Curves"), legend);
-    w->addToolGroup(QObject::tr("Rho+ tools"), QObject::tr("Mask review"), maskControls);
+    w->addToolGroup(QObject::tr("Rho+ tools"), QObject::tr("Fit"),
+                    {{QObject::tr("Station"), station}, {QObject::tr("Response"), quantity},
+                     {QObject::tr("Grid/decade"), density}, run});
+    w->addToolGroup(QObject::tr("Rho+ tools"), QObject::tr("Curves"), {showXY, showYX, observed, response, errorBars, csv});
+    w->addToolGroup(QObject::tr("Rho+ tools"), QObject::tr("Mask review"),
+                    {{QObject::tr("Residual threshold (σ)"), threshold}, preview, apply, applyAll, undo});
     w->setExportButton("csv", csv);
     w->setStateRefresh([this] { invalidate(); timer.stop(); calculate(); });
     QObject::connect(station, qOverload<int>(&QComboBox::currentIndexChanged), w, [this] { emit owner->stationActivated(station->currentText()); });
@@ -342,6 +343,7 @@ struct ImpedanceValidityWindow::Impl {
       if(current.size()!=data.size()) return false;
       for(unsigned i=0;i<data.size();++i)
         if(!same(current[i].period,data[i].period) || !same(current[i].error,data[i].error) ||
+           !same(current[i].imagError,data[i].imagError) ||
            !same(current[i].rhoError,data[i].rhoError) || !same(current[i].phaseError,data[i].phaseError) ||
            !same(current[i].impedance.real(),data[i].impedance.real()) || !same(current[i].impedance.imag(),data[i].impedance.imag())) return false;
     }
@@ -362,7 +364,7 @@ struct ImpedanceValidityWindow::Impl {
     unsigned count=0; for(const auto &entry:series) count+=entry.candidates.size();
     const auto changes=previewEdits;
     for(const auto &edit:changes) s.set_data_mask(edit.type,edit.frequency,false,false);
-    history->record(QObject::tr("Rho+ masks"));
+    history->recordMasks(QObject::tr("Rho+ masks"));
     notifyMasksChanged();
     maskStatus->setText(QObject::tr("Masked %1 off-diagonal points and their paired diagonals in one pass.").arg(count));
   }
@@ -414,7 +416,7 @@ struct ImpedanceValidityWindow::Impl {
       for(const auto &edit:entry.edits) s.set_data_mask(edit.type,edit.frequency,false,false);
     }
     const auto changed=pending.size();
-    if(changed) { history->record(QObject::tr("Rho+ masks (all stations)")); notifyMasksChanged(); }
+    if(changed) { history->recordMasks(QObject::tr("Rho+ masks (all stations)")); notifyMasksChanged(); }
     maskStatus->setText(QObject::tr("Masked %1 off-diagonal points across %2 stations · %3 diagonal masks · %4 linked PT masks · %5 disabled stations · %6 skipped fits")
       .arg(candidates).arg(changed).arg(diagonals).arg(linked).arg(disabled).arg(skipped));
   }
@@ -511,17 +513,17 @@ struct SurveyAverageWindow::Impl {
   bool pendingCompute = true;
   Plots plots;
   explicit Impl(SurveyAverageWindow *w):owner(w),plots(w) {
-    auto *layout=new QVBoxLayout(w); auto *controls=new QHBoxLayout;
-    quantity=quantities(w,"averageQuantity",true); controls->addWidget(new QLabel(QObject::tr("Response:"),w)); controls->addWidget(quantity);
+    auto *layout=new QVBoxLayout(w);
+    quantity=quantities(w,"averageQuantity",true);
     tolerance=new QDoubleSpinBox(w); tolerance->setObjectName("averageTolerance"); tolerance->setRange(0.,25.); tolerance->setDecimals(4); tolerance->setSingleStep(.01); tolerance->setKeyboardTracking(false);
-    controls->addWidget(ToolTips::label(tolerance,QObject::tr("Tolerance (%):"),QObject::tr("Zero uses exact periods. Otherwise the entire group must fit this relative period span, without chaining. Each station contributes once; groups with repeated samples from a station omit that station. No interpolation or extrapolation. The group is shown at its lower median contributing period."))); controls->addWidget(tolerance);
+    ToolTips::set(tolerance, QObject::tr("Zero uses exact periods. Otherwise the entire group must fit this relative period span, without chaining. Each station contributes once; groups with repeated samples from a station omit that station. No interpolation or extrapolation. The group is shown at its lower median contributing period."));
     minimum=new QSpinBox(w); minimum->setObjectName("averageMinimumStations"); minimum->setRange(1,100000); minimum->setValue(1);
-    controls->addWidget(ToolTips::label(minimum,QObject::tr("Min. stations:"),QObject::tr("Minimum number of checked, enabled stations with all required components unmasked and finite. Below this count the mean is omitted, leaving a gap."))); controls->addWidget(minimum); controls->addStretch(); layout->addLayout(controls);
-    auto *legend=new QHBoxLayout;
-    showStations=visibility(w,legend,QObject::tr("Station curves"),"averageShowStations",QColor("#737373"));
-    showMean=visibility(w,legend,QObject::tr("Regional geometric mean"),"averageShowMean",QColor("#111827"));
+    ToolTips::set(minimum, QObject::tr("Minimum number of checked, enabled stations with all required components unmasked and finite. Below this count the mean is omitted, leaving a gap."));
+
+    showStations=visibility(w,QObject::tr("Station curves"),"averageShowStations",QColor("#737373"));
+    showMean=visibility(w,QObject::tr("Regional geometric mean"),"averageShowMean",QColor("#111827"));
     ToolTips::set(showMean,QObject::tr("Equal weight per checked station. Mean resistivity = exp(mean(ln(rho))); impedance phases are aligned to a common branch before averaging. With exact periods this is the complex geometric mean impedance. With a period tolerance, measured resistivities are averaged at their own periods. Determinant regional averaging is also known as the Berdichevsky regional average. A changing station count can change the curve independently of geology."));
-    legend->addStretch(); auto *csv=new QPushButton(QObject::tr("CSV…"),w); legend->addWidget(csv); layout->addLayout(legend);
+    auto *csv=new QPushButton(QObject::tr("CSV…"),w);
     auto *split=new QSplitter(w); auto *selection=new QWidget(split); auto *sl=new QVBoxLayout(selection); sl->setContentsMargins(0,0,0,0);
     stations=new QListWidget(selection); stations->setObjectName("averageStations"); stations->setMaximumWidth(270); sl->addWidget(stations);
     ToolTips::set(stations,QObject::tr("Check stations to include in both the displayed curves and regional mean. Disabled survey stations cannot contribute. These checkboxes do not change the survey."));
@@ -545,8 +547,10 @@ struct SurveyAverageWindow::Impl {
     QObject::connect(minimum,QOverload<int>::of(&QSpinBox::valueChanged),w,[this](int){timer.start();});
     for(auto *box:{showStations,showMean}) QObject::connect(box,&QCheckBox::toggled,w,[this]{timer.start();});
     QObject::connect(csv,&QPushButton::clicked,w,[this]{exportTable(owner,values,"regional-average.csv");});
-    w->addToolGroup(QObject::tr("Average tools"), QObject::tr("Calculation"), controls);
-    w->addToolGroup(QObject::tr("Average tools"), QObject::tr("Display and output"), legend);
+    w->addToolGroup(QObject::tr("Average tools"), QObject::tr("Calculation"),
+                    {{QObject::tr("Response"), quantity}, {QObject::tr("Tolerance (%)"), tolerance},
+                     {QObject::tr("Min. stations"), minimum}});
+    w->addToolGroup(QObject::tr("Average tools"), QObject::tr("Display and output"), {showStations, showMean, csv});
     w->setExportButton("csv", csv); w->setStateRefresh([this] { timer.stop(); draw(); });
 
   }

@@ -1,27 +1,37 @@
-#ifndef EDITOOLS_SURVEY_HISTORY_H
-#define EDITOOLS_SURVEY_HISTORY_H
+#pragma once
 #include "core/MTSurveyData.h"
 #include <QUndoStack>
-#include <QByteArray>
 #include <functional>
+#include <set>
 
-// Session-local survey history. Immutable DEMs and resampling sources remain shared.
-// Call reset on loading a survey and record after each completed edit transaction.
+// Record a completed transaction. The live survey keeps its identity on undo,
+// including references to unaffected station objects held by plots.
 class SurveyHistory {
 public:
+  using Names = std::set<std::string>;
   explicit SurveyHistory(std::function<void()> restored = {});
   void reset(std::shared_ptr<MTSurveyData> survey);
-  bool record(const QString &description);
+  bool recordMasks(const QString &description, const Names &stations = {});
+  bool recordStations(const QString &description, const Names &stations);
+  bool recordActivity(const QString &description);
+  bool recordRename(const QString &description, const std::string &before, const std::string &after);
+  bool recordCoordinates(const QString &description);
+  bool recordErrorFloor(const QString &description);
+  bool recordDecimation(const QString &description);
+  bool recordTerrain(const QString &description);
+  const QUndoStack &stack() const { return commands; }
   QUndoStack &stack() { return commands; }
   std::shared_ptr<MTSurveyData> original() const;
+  std::shared_ptr<const MTSurveyData> snapshot() const;
 
 private:
-  struct State;
+  using Exchange = std::function<void(MTSurveyData &, MTSurveyData &)>;
   class Command;
-  void restore(const std::shared_ptr<const State> &state);
+  bool push(const QString &description, Exchange exchange);
   QUndoStack commands;
   std::shared_ptr<MTSurveyData> survey;
-  std::shared_ptr<const State> initial, current;
+  std::shared_ptr<const MTSurveyData> initial;
+  mutable std::shared_ptr<const MTSurveyData> cached;
+  MTSurveyData previous;
   std::function<void()> restored;
 };
-#endif

@@ -1,0 +1,22 @@
+#pragma once
+#include "core/MTSurveyData.h"
+#include <QCoreApplication>
+#include <QTreeWidget>
+
+// The shared station table identifies stations by name, never by sorted row.
+class StationNavigator {
+  Q_DECLARE_TR_FUNCTIONS(StationNavigator)
+public:
+  explicit StationNavigator(QTreeWidget *table);
+  QString current() const;
+  std::set<std::string> selected() const;
+  void select(const QString &name);
+  void step(int direction);
+  void rebuild(const MTSurveyData &survey, bool preserveSelection);
+  void updatePeriods(const MTSurveyData &survey);
+  void updateCoordinates(const MTSurveyData &survey, const SurveyCoordinates &view,
+                         const std::vector<std::array<double, 3>> &locations);
+private:
+  void selectRow(QTreeWidgetItem *item);
+  QTreeWidget *table;
+};

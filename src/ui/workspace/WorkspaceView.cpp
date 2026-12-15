@@ -1,5 +1,7 @@
 #include "ui/workspace/WorkspaceView.h"
 #include "core/MTSurveyData.h"
+#include "ui/ToolTips.h"
+#include <algorithm>
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QEvent>
@@ -13,8 +15,8 @@ WorkspaceView::~WorkspaceView() {
   // These widgets may be reparented to the main window while displayed there.
   for (const auto &map : sharedMaps)
     delete map.data();
-  for (const auto &page : pages)
-    delete page.widget.data();
+  for (const auto &group : groups)
+    delete group.widget.data();
 }
 
 void WorkspaceView::refreshSurvey(const std::shared_ptr<MTSurveyData> &survey, const Responses &responses) {
@@ -51,16 +53,13 @@ void WorkspaceView::setCentralMaps(const QList<QWidget *> &maps, const QStringLi
     sharedMaps.append(map);
   }
   if (maps.size() > 1) {
-    auto *row = new QHBoxLayout;
     auto *choice = new QComboBox(this);
     sharedMapChoice = choice;
     choice->setObjectName("sharedMapChoice");
     choice->addItems(labels);
-    row->addWidget(new QLabel(tr("Map:"), this));
-    row->addWidget(choice);
     connect(choice, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this] { emit centralMapChanged(); });
-    addToolGroup(toolPage, tr("Shared map"), row);
+    addToolGroup(toolPage, tr("Shared map"), {{tr("Map"), choice}});
   }
 }
 QWidget *WorkspaceView::centralMap() const {
@@ -83,105 +82,87 @@ void WorkspaceView::setEmbedded() {
 
 std::vector<CommandRibbon::Page> WorkspaceView::toolPages() const {
   std::vector<CommandRibbon::Page> result;
-  for (const auto &page : pages)
-    if (page.widget)
-      result.push_back({page.title, {{QString(), {}, page.widget}}});
+  for (const auto &group : groups) {
+    if (!group.widget)
+      continue;
+    auto page = std::find_if(result.begin(), result.end(), [&](const CommandRibbon::Page &p) {
+      return p.title == group.page;
+    });
+    if (page == result.end()) {
+      result.push_back({group.page, {}});
+      page = result.end() - 1;
+    }
+    page->groups.push_back({group.title, {}, group.widget});
+  }
   return result;
 }
 
-void WorkspaceView::addToolGroup(const QString &pageName, const QString &title, QLayout *controls) {
-  QWidget *page = nullptr;
-  for (const auto &candidate : pages)
-    if (candidate.title == pageName)
-      page = candidate.widget;
-  if (!page) {
-    page = new QWidget(this);
-    page->hide();
-    auto *row = new QHBoxLayout(page);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    row->addStretch();
-    pages.push_back({pageName, page});
-  }
-  if (auto *parent = qobject_cast<QLayout *>(controls->parent()))
-    parent->removeItem(controls);
-  QList<QWidget *> widgets;
-  const auto collect = [&](const auto &self, QLayout *layout) -> void {
-    while (auto *item = layout->takeAt(0)) {
-      if (item->widget())
-        widgets.push_back(item->widget());
-      if (item->layout()) {
-        self(self, item->layout());
-        delete item->layout();
-      } else
-        delete item;
-    }
-  };
-  collect(collect, controls);
-  delete controls;
-  auto *group = new QWidget(page);
-  auto *column = new QVBoxLayout(group);
-  column->setContentsMargins(0, 0, 0, 0);
-  column->setSpacing(2);
-  auto *grid = new QGridLayout;
-  grid->setSpacing(3);
-  column->addLayout(grid, 1);
+void WorkspaceView::addToolGroup(const QString &page, const QString &title, const Tools &tools) {
+  auto *group = new QWidget(this);
+  group->hide();
+  groups.push_back({page, title, group});
+  auto *grid = new QGridLayout(group);
+  grid->setContentsMargins(0, 0, 0, 0);
+  grid->setHorizontalSpacing(10);
+  grid->setVerticalSpacing(5);
   int position = 0;
-  for (int i = 0; i < widgets.size(); ++i) {
-    auto *unit = new QWidget(group);
-    auto *pair = new QHBoxLayout(unit);
-    pair->setContentsMargins(0, 0, 0, 0);
-    pair->setSpacing(3);
-    auto *widget = widgets[i];
-    if (qobject_cast<QLabel *>(widget) && i + 1 < widgets.size() && !qobject_cast<QLabel *>(widgets[i + 1])) {
+  for (const auto &tool : tools) {
+    auto *widget = tool.widget;
+    QWidget *unit = widget;
+    if (!tool.help.isEmpty())
+      ToolTips::set(widget, tool.help);
+    if (!tool.label.isEmpty()) {
+      unit = new QWidget(group);
+      auto *pair = new QHBoxLayout(unit);
+      pair->setContentsMargins(0, 0, 0, 0);
+      pair->setSpacing(5);
+      auto *label = new QLabel(tool.label, unit);
+      label->setBuddy(widget);
+      label->setToolTip(widget->toolTip());
+      label->setAccessibleDescription(widget->accessibleDescription());
+      pair->addWidget(label);
       pair->addWidget(widget);
-      containers[widget] = unit;
-      widget = widgets[++i];
     }
     if (auto *combo = qobject_cast<QComboBox *>(widget)) {
       combo->setMinimumWidth(0);
-      combo->setMaximumWidth(220);
+      combo->setMaximumWidth(240);
       combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
       combo->setMinimumContentsLength(10);
     }
-    pair->addWidget(widget);
-    widget->show();
     containers[widget] = unit;
     if (!widget->objectName().isEmpty())
       editors.push_back(widget);
     grid->addWidget(unit, position % 2, position / 2, Qt::AlignLeft);
     ++position;
   }
-  auto *caption = new QLabel(title, group);
-  caption->setAlignment(Qt::AlignCenter);
-  auto font = caption->font();
-  if (font.pointSizeF() > 0)
-    font.setPointSizeF(font.pointSizeF() * .85);
-  caption->setFont(font);
-  column->addWidget(caption);
-  auto *row = qobject_cast<QHBoxLayout *>(page->layout());
-  if (row->count() > 1) {
-    auto *line = new QFrame(page);
-    line->setFrameShape(QFrame::VLine);
-    row->insertWidget(row->count() - 1, line);
-  }
-  row->insertWidget(row->count() - 1, group);
 }
 
 void WorkspaceView::setToolVisible(QWidget *control, bool visible) {
-  if (auto *container = containers.value(control).data())
-    container->setVisible(visible);
-  else if (control)
-    control->setVisible(visible);
+  auto *unit = containers.value(control).data();
+  if (!unit) {
+    if (control)
+      control->setVisible(visible);
+    return;
+  }
+  if (unit->isHidden() == !visible)
+    return;
+  unit->setVisible(visible);
+  auto *group = unit->parentWidget();
+  auto *grid = group->layout();
+  bool anyVisible = false;
+  for (int i = 0; i < grid->count() && !anyVisible; ++i)
+    anyVisible = !grid->itemAt(i)->widget()->isHidden();
+  group->setProperty("ribbonHidden", !anyVisible);
+  if (group->parentWidget() != this)
+    group->setVisible(anyVisible);
 }
 
 void WorkspaceView::showEvent(QShowEvent *event) {
-  if (!embedded && !pages.empty() && !standaloneTools) {
+  if (!embedded && !groups.empty() && !standaloneTools) {
     standaloneTools = new QTabWidget(this);
-    standaloneTools->setMaximumHeight(120);
-    for (const auto &page : pages)
-      if (page.widget)
-        standaloneTools->addTab(page.widget, page.title);
+    for (const auto &page : toolPages())
+      standaloneTools->addTab(CommandRibbon::controlPage(page, standaloneTools), page.title);
+    standaloneTools->setMaximumHeight(qMax(140, fontMetrics().height() * 5 + 60));
     if (auto *box = qobject_cast<QBoxLayout *>(layout()))
       box->insertWidget(0, standaloneTools);
   }

@@ -3,8 +3,6 @@
 #include <QSignalBlocker>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
-#include <QHBoxLayout>
-#include <QLabel>
 #include <QSpinBox>
 
 QStringList AutoMaskSettings::criterionNames() {
@@ -19,42 +17,41 @@ QStringList AutoMaskSettings::criterionHelp() {
 }
 AutoMaskSettings::AutoMaskSettings(const AutoMask::Options &options, WorkspaceView &view)
   : QObject(&view), view(view), initial(options) {
-  auto *componentRow = new QHBoxLayout;
+  WorkspaceView::Tools componentRow;
   const QStringList labels{"XY", "YX", "Tzx", "Tzy"};
   for(unsigned c = 0; c < components.size(); ++c) {
     auto *box = new QCheckBox(labels[c], &view); box->setObjectName("autoMask" + labels[c]);
-    box->setChecked(initial.components[c]); components[c] = box; componentRow->addWidget(box);
+    box->setChecked(initial.components[c]); components[c] = box; componentRow.emplace_back(box);
   }
-  auto *criteriaRow = new QHBoxLayout;
+  WorkspaceView::Tools criteriaRow;
   const auto criterionNames = this->criterionNames(), help = criterionHelp();
   for(unsigned k = 0; k < AutoMask::criterionCount; ++k) {
     criteria[k] = new QCheckBox(criterionNames[k], &view); criteria[k]->setObjectName("autoMaskCriterion" + QString::number(k));
     criteria[k]->setChecked(initial.criteria[k]); criteria[k]->setToolTip(help[k]);
     thresholds[k] = new QDoubleSpinBox(&view); thresholds[k]->setObjectName("autoMaskThreshold" + QString::number(k));
     thresholds[k]->setRange(.1, 100.); thresholds[k]->setValue(initial.threshold[k]); thresholds[k]->setSuffix(k == 3 ? " × limit" : " σ"); thresholds[k]->setToolTip(help[k]);
-    criteriaRow->addWidget(criteria[k]); criteriaRow->addWidget(thresholds[k]);
+    criteriaRow.emplace_back(criteria[k]); criteriaRow.emplace_back(thresholds[k]);
   }
   votes = new QSpinBox(&view); votes->setObjectName("autoMaskMinimumFlags"); votes->setRange(1, AutoMask::criterionCount); votes->setValue(initial.minimumFlags);
   votes->setToolTip(QObject::tr("A suggested mask needs at least this many enabled criteria to flag the same component and period. Unsupported tests do not count. The default is one: any enabled criterion can nominate points for review. Increase it to require agreement between checks; this can exclude very noisy points that only fail the uncertainty check. You can override individual suggestions in the table."));
-  componentRow->addWidget(new QLabel(tr("Minimum flags"), &view));
-  componentRow->addWidget(votes);
-  auto *periodRow = new QHBoxLayout;
-  auto *neighbourRow = new QHBoxLayout;
-  auto *uncertaintyRow = new QHBoxLayout;
-  auto spin = [&](QHBoxLayout *row, const char *name, const QString &label, double low, double high, double value, const QString &tip) {
+  componentRow.emplace_back(tr("Minimum flags"), votes);
+  WorkspaceView::Tools periodRow;
+  WorkspaceView::Tools neighbourRow;
+  WorkspaceView::Tools uncertaintyRow;
+  auto spin = [&](WorkspaceView::Tools &row, const char *name, const QString &label, double low, double high, double value, const QString &tip) {
     auto *box = new QDoubleSpinBox(&view);
     box->setObjectName(name);
     if(low == .001) box->setDecimals(3);
     box->setRange(low, high); box->setValue(value);
     box->setKeyboardTracking(false); box->setToolTip(tip);
-    row->addWidget(new QLabel(label, &view)); row->addWidget(box);
+    row.emplace_back(label, box);
     return box;
   };
   density = new QSpinBox(&view); density->setObjectName("autoMaskDensity"); density->setRange(4, 48); density->setValue(initial.rhoPlus.intervalsPerDecade);
-  density->setToolTip(QObject::tr("Rho+ intervals per decade. Error floors always come from the main data and are never changed here.")); periodRow->addWidget(new QLabel(tr("Rho+ grid"), &view)); periodRow->addWidget(density);
+  density->setToolTip(QObject::tr("Rho+ intervals per decade. Error floors always come from the main data and are never changed here.")); periodRow.emplace_back(tr("Rho+ grid"), density);
   gap = spin(periodRow, "autoMaskGap", QObject::tr("Max period ratio"), 1.01, 100., initial.maximumGapRatio, QObject::tr("Maximum adjacent-period ratio within the five-sample local window. Each sample must be distinct. Large gaps invalidate the local test."));
   radius = spin(neighbourRow, "autoMaskRadius", QObject::tr("Radius (km)"), .01, 20000., initial.radiusKm, QObject::tr("Maximum WGS84 distance to reference stations."));
-  neighbours = new QSpinBox(&view); neighbours->setObjectName("autoMaskNeighbours"); neighbours->setRange(3, 50); neighbours->setValue(initial.neighbours); neighbourRow->addWidget(new QLabel(tr("Neighbours"), &view)); neighbourRow->addWidget(neighbours);
+  neighbours = new QSpinBox(&view); neighbours->setObjectName("autoMaskNeighbours"); neighbours->setRange(3, 50); neighbours->setValue(initial.neighbours); neighbourRow.emplace_back(tr("Neighbours"), neighbours);
   tolerance = spin(neighbourRow, "autoMaskTolerance", QObject::tr("Period match (%)"), 0., 10., 100.*initial.periodTolerance, QObject::tr("Relative period tolerance. Matches must be unique on both sides; no frequency interpolation."));
   departure = spin(neighbourRow, "autoMaskDeparture", QObject::tr("Min phase offset (°)"), .1, 180., initial.minimumPhaseDifference, QObject::tr("Spatial phase departure must meet this minimum as well as exceed the sigma threshold."));
   agreement = spin(neighbourRow, "autoMaskAgreement", QObject::tr("Phase agreement (°)"), .1, 60., initial.phaseAgreement, QObject::tr("At least three and 75% of matched neighbours must agree within this angle of their circular medoid."));

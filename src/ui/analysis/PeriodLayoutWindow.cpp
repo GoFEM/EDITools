@@ -4,7 +4,6 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
-#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -58,37 +57,34 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
 {
   setObjectName("periodLayoutWindow"); setWindowTitle(tr("Period layout and resampling")); resize(1200, 900);
   auto *layout = new QVBoxLayout(this);
-  auto *controls = new QHBoxLayout;
+
   gridMode = new QComboBox(this); gridMode->setObjectName("layoutGridMode");
   gridMode->addItems({tr("Logarithmic grid"), tr("Reference station"), tr("Custom periods")});
-  controls->addWidget(ToolTips::label(gridMode, tr("Grid:"), tr("Choose a logarithmic grid, the periods of a reference station, or a custom list in seconds. Custom periods accept spaces, commas or semicolons and are sorted and deduplicated. A logarithmic grid includes both limits; its last interval may be shorter."))); controls->addWidget(gridMode);
+  ToolTips::set(gridMode, tr("Choose a logarithmic grid, the periods of a reference station, or a custom list in seconds. Custom periods accept spaces, commas or semicolons and are sorted and deduplicated. A logarithmic grid includes both limits; its last interval may be shorter."));
   minimum = new QLineEdit("0.01", this); minimum->setObjectName("layoutMinimum");
   ToolTips::set(minimum, tr("Shortest target period in seconds. Scientific notation is accepted. No values are extrapolated beyond each component’s source range."));
   maximum = new QLineEdit("1000", this); maximum->setObjectName("layoutMaximum");
   ToolTips::set(maximum, tr("Longest target period in seconds. Scientific notation is accepted. No values are extrapolated beyond each component’s source range."));
   density = new QSpinBox(this); density->setObjectName("layoutDensity"); density->setRange(1, 100); density->setValue(6);
-  controls->addWidget(new QLabel(tr("Min (s):"), this)); controls->addWidget(minimum);
-  controls->addWidget(new QLabel(tr("Max (s):"), this)); controls->addWidget(maximum);
-  controls->addWidget(ToolTips::label(density, tr("Pts/decade:"), tr("Number of grid intervals per tenfold increase in period. Higher density creates more estimates, not more independent measurements."))); controls->addWidget(density);
+  ToolTips::set(density, tr("Number of grid intervals per tenfold increase in period. Higher density creates more estimates, not more independent measurements."));
   reference = new QComboBox(this); reference->setObjectName("layoutReference");
   ToolTips::set(reference, tr("Use this station’s stored periods as the common target grid."));
-  controls->addWidget(new QLabel(tr("Reference:"), this)); controls->addWidget(reference);
+
   custom = new QLineEdit(this); custom->setObjectName("layoutCustomPeriods");
   custom->setPlaceholderText(tr("e.g. 0.1, 1, 10"));
   ToolTips::set(custom, tr("Target periods in seconds, separated by spaces, commas or semicolons. Scientific notation is accepted. Values are sorted and duplicates removed."));
-  controls->addWidget(new QLabel(tr("Periods (s):"), this)); controls->addWidget(custom);
+
   gap = new QDoubleSpinBox(this); gap->setObjectName("layoutMaximumRatio");
   gap->setDecimals(3); gap->setRange(1.001, 10000.); gap->setValue(2.); gap->setKeyboardTracking(false);
   gap->setToolTip(tr("Maximum ratio of upper to lower bounding periods. A limit of 2 allows 1–2 s, but blocks 1–10 s, including targets near either endpoint."));
-  controls->addWidget(ToolTips::label(gap, tr("Max gap ratio:"), gap->toolTip())); controls->addWidget(gap);
+
   barriers = new QCheckBox(tr("Respect masks"), this);
   barriers->setObjectName("layoutMaskBarriers"); barriers->setChecked(true);
-  controls->addWidget(barriers);
+
   ToolTips::set(barriers, tr("Masked samples block interpolation across them. Turn this off to bridge masks within the gap limit. Exact masked samples remain masked in either mode."));
-  auto *filters = new QHBoxLayout;
-  filters->addWidget(new QLabel(tr("Component:"), this));
-  group = new QComboBox(this); group->setObjectName("layoutGroup"); group->addItems({tr("Impedance"), tr("Tipper"), tr("Phase tensor")}); filters->addWidget(group);
-  component = new QComboBox(this); component->setObjectName("layoutComponent"); filters->addWidget(component);
+
+  group = new QComboBox(this); group->setObjectName("layoutGroup"); group->addItems({tr("Impedance"), tr("Tipper"), tr("Phase tensor")});
+  component = new QComboBox(this); component->setObjectName("layoutComponent");
   for(auto *control: {group, component}) ToolTips::set(control, tr("These filters change the preview only. All components are resampled. Impedance and tipper endpoints need both real and imaginary parts; exact partial samples are retained."));
   auto *tabs = new QTabWidget(this); tabs->setObjectName("layoutTabs");
   auto addPlot = [&](const char *name) {
@@ -120,12 +116,12 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
   sourceSummary->setToolTip(tr("Unique periods are distinct, finite, positive periods across all stations in the loaded survey, including masked samples and disabled stations. Each exact period is counted once; nearby periods are not merged. This count does not depend on the selected component. Source samples and large gaps refer to that component."));
   summary = new QLabel(this); summary->setObjectName("layoutSummary"); summary->setWordWrap(true); layout->addWidget(summary);
   history = new QLabel(this); history->setObjectName("layoutHistory"); history->setWordWrap(true); layout->addWidget(history);
-  auto *actions = new QHBoxLayout;
-  auto *previewButton = new QPushButton(tr("Preview"), this); previewButton->setObjectName("layoutPreview"); actions->addWidget(previewButton);
-  report = new QPushButton(tr("Preview CSV…"), this); report->setObjectName("layoutExportReport"); actions->addWidget(report);
-  sourceReport = new QPushButton(tr("Saved audit…"), this); sourceReport->setObjectName("layoutExportSourceReport"); actions->addWidget(sourceReport);
-  openSource = new QPushButton(tr("Open source"), this); openSource->setObjectName("layoutOpenSource"); actions->addWidget(openSource);
-  apply = new QPushButton(tr("Create survey"), this); apply->setObjectName("layoutApply"); actions->addWidget(apply);
+
+  auto *previewButton = new QPushButton(tr("Preview"), this); previewButton->setObjectName("layoutPreview");
+  report = new QPushButton(tr("Preview CSV…"), this); report->setObjectName("layoutExportReport");
+  sourceReport = new QPushButton(tr("Saved audit…"), this); sourceReport->setObjectName("layoutExportSourceReport");
+  openSource = new QPushButton(tr("Open source"), this); openSource->setObjectName("layoutOpenSource");
+  apply = new QPushButton(tr("Create survey"), this); apply->setObjectName("layoutApply");
   ToolTips::set(apply, tr("Open an independent resampled survey in a new window. The original remains open and its file is unchanged. Saving the new project embeds a source snapshot and audit; no separate backup file is created automatically."));
   ToolTips::set(previewButton, interpolationHelp);
   ToolTips::set(openSource, tr("Open the source snapshot retained in this resampled project, in a separate window."));
@@ -189,9 +185,13 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
     } else text += tr(" · %1 s").arg(plot->xAxis->pixelToCoord(x), 0, 'g', 6);
     plot->setToolTip(text);
   });
-  addToolGroup(tr("Period tools"), tr("Target grid"), controls);
-  addToolGroup(tr("Period tools"), tr("Interpolation and display"), filters);
-  addToolGroup(tr("Period tools"), tr("Preview and output"), actions);
+  addToolGroup(tr("Period tools"), tr("Target grid"),
+               {{tr("Grid"), gridMode}, {tr("Min (s)"), minimum}, {tr("Max (s)"), maximum},
+                {tr("Pts/decade"), density}, {tr("Reference"), reference}, {tr("Periods (s)"), custom}});
+  addToolGroup(tr("Period tools"), tr("Interpolation and display"),
+               {{tr("Max gap ratio"), gap}, barriers, {tr("Component"), group}, component});
+  addToolGroup(tr("Period tools"), tr("Preview and output"),
+               {previewButton, report, sourceReport, openSource, apply});
   setExportButton("csv", report);
   setStateRefresh([this, populateComponents] {
     populateComponents();
@@ -220,7 +220,7 @@ void PeriodLayoutWindow::setData(const std::shared_ptr<MTSurveyData> &data)
     }
   }
   const bool resampled = survey && survey->resampling_source();
-  openSource->setVisible(resampled); sourceReport->setVisible(resampled);
+  setToolVisible(openSource, resampled); setToolVisible(sourceReport, resampled);
   history->setVisible(resampled);
   history->setText(resampled ? tr("Source retained") : QString());
   history->setToolTip(resampled ? tr("Saved grid: %1 periods; maximum gap ratio %2.")

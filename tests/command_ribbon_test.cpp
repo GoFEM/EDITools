@@ -3,6 +3,11 @@
 #include "app/MainWindow.h"
 #include "ui/workspace/WorkspaceView.h"
 #include "ui/maps/SharedMapInteraction.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCompleter>
+#include <QLineEdit>
+#include <QLabel>
 #include <QListWidget>
 #include <QTreeWidget>
 #include <QApplication>
@@ -172,6 +177,30 @@ void workspaceLifecycle()
   };
   QWidget host;
   auto view = std::make_unique<View>();
+  auto *summary = new QLabel("Summary", view.get());
+  auto *enabled = new QCheckBox("Enabled", view.get());
+  auto *mode = new QComboBox(view.get());
+  mode->setObjectName("mode");
+  mode->addItems({"First", "Second"});
+  view->addToolGroup("Analysis", "Results", {summary, enabled});
+  view->addToolGroup("Analysis", "Settings", {{"Mode", mode, "Choose a mode"}});
+  const auto pages = view->toolPages();
+  check(pages.size() == 1 && pages.front().groups.size() == 2, "Context groups lost their structure");
+  CommandRibbon::controlPage(pages.front(), &host);
+  check(view->control<QComboBox>("mode") == mode && !view->findChild<QComboBox *>("mode"),
+        "View cannot resolve a control hosted on the ribbon");
+  auto *settings = pages.front().groups[1].controls;
+  auto *label = settings->findChild<QLabel *>();
+  check(label && label->buddy() == mode && label->toolTip() == mode->toolTip(), "Missing explicit label");
+  view->setToolVisible(enabled, false);
+  check(!summary->isHidden() && !pages.front().groups[0].controls->property("ribbonHidden").toBool(),
+        "Hiding a checkbox hid an independent status label");
+  view->setToolVisible(mode, false);
+  check(settings->property("ribbonHidden").toBool() && settings->parentWidget()->isHidden(),
+        "Empty ribbon group remained visible");
+  view->setToolVisible(mode, true);
+  check(!settings->property("ribbonHidden").toBool() && !settings->parentWidget()->isHidden(),
+        "Restored ribbon group stayed hidden");
   QPointer<QCustomPlot> map = view->map;
   map->setParent(&host);
   auto survey = std::make_shared<MTSurveyData>("Workspace test");
@@ -202,6 +231,7 @@ void workspaceLifecycle()
   auto *response = new QTreeWidgetItem(tree, {"Response"});
   response->setData(0, Qt::UserRole, "response-id"); response->setCheckState(0, Qt::Checked);
   const auto saved = view->saveViewState();
+  mode->setCurrentIndex(1);
   check(!saved["selections"].toObject()["stations"].toObject().contains("Plain text"),
         "Plain list rows should not be saved as checkboxes");
   site->setCheckState(Qt::Unchecked); site->setText("Renamed display label");
@@ -210,6 +240,7 @@ void workspaceLifecycle()
   QObject::connect(list, &QListWidget::itemChanged, [&] { ++changes; });
   QObject::connect(tree, &QTreeWidget::itemChanged, [&] { ++changes; });
   view->restoreViewState(saved);
+  check(mode->currentIndex() == 0, "Restoring controls missed a reparented ribbon group");
   check(site->checkState() == Qt::Checked && response->checkState(0) == Qt::Checked && changes == 0,
         "Restoring view selections lost stable identities or emitted editing signals");
   view->restoreViewState({{"selections", QJsonObject{{"stations", QJsonObject{{"Plain text", false}}}}}});
@@ -272,16 +303,40 @@ void integration()
   check(!control<QAction>(window, "actionImpedance_validity")->isEnabled(), "Analysis needs survey");
   check(!control<QAction>(window, "actionUndo")->isEnabled(), "Empty history disables undo");
   check(control<QAction>(window, "actionSave_as_PDF")->text() == "Save plot image…", "Image export correctly labelled");
+  auto *import = button(*ribbon, control<QAction>(window, "actionLoad_EDI"));
+  check(import->iconSize().width() >= 32 && import->toolButtonStyle() == Qt::ToolButtonTextUnderIcon,
+        "Main commands must have large icons and visible labels");
+  auto *search = control<QLineEdit>(*ribbon, "ribbonSearch");
+  window.activateWindow();
+  tabs->setCurrentIndex(0);
   QApplication::processEvents();
+  key(window, Qt::Key_K, Qt::ControlModifier);
+  check(search->hasFocus(), "Command search shortcut");
+  auto *completion = search->completer();
+  completion->setCompletionPrefix("group mask");
+  check(completion->completionCount() == 1, "Search did not find an inactive page's command");
+  completion->setCurrentRow(0);
+  auto *groupMask = control<QAction>(window, "actionGroup_masking");
+  bool executed = false;
+  QObject::connect(groupMask, &QAction::triggered, [&] { executed = true; });
+  completion->activated(completion->currentCompletion());
+  QApplication::processEvents();
+  check(tabs->tabText(tabs->currentIndex()).remove('&') == "Edit" && !executed,
+        "Command search should reveal the command without running it");
   const auto artifacts = qEnvironmentVariable("EDITOOLS_TEST_ARTIFACT_DIR");
   if(!artifacts.isEmpty()) {
     window.showNormal(); window.resize(1280, 850);
-    tabs->setCurrentIndex(0);
+    for(int i = 0; i < tabs->count(); ++i) {
+      tabs->setCurrentIndex(i);
+      QApplication::processEvents();
+      const auto page = tabs->tabText(i).remove('&').toLower().replace(' ', '-');
+      ribbon->grab().save(artifacts + "/ribbon-" + page + ".png");
+      if(i == 0) window.grab().save(artifacts + "/ribbon-survey.png");
+    }
+    window.resize(900, 700);
+    tabs->setCurrentIndex(2);
     QApplication::processEvents();
-    window.grab().save(artifacts + "/ribbon-survey.png");
-    tabs->setCurrentIndex(1);
-    QApplication::processEvents();
-    window.grab().save(artifacts + "/ribbon-edit.png");
+    ribbon->grab().save(artifacts + "/ribbon-narrow.png");
   }
 }
 }

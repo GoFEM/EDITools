@@ -29,6 +29,19 @@
 
 namespace {
 void check(bool ok, const char *text) { if(!ok) throw std::runtime_error(text); }
+template<class Predicate> void waitFor(Predicate ready, const char *message) {
+  QElapsedTimer clock;
+  clock.start();
+  while (!ready() && clock.elapsed() < 5000) {
+    QApplication::processEvents(QEventLoop::AllEvents, 10);
+    QThread::msleep(1);
+  }
+  check(ready(), message);
+}
+void analyseAndWait(QPushButton *analyse) {
+  analyse->click();
+  waitFor([&] { return analyse->isEnabled(); }, "Auto-mask review did not finish");
+}
 std::string bytes(const MTSurveyData &survey) {
   std::ostringstream out; boost::archive::binary_oarchive archive(out); archive << survey; return out.str();
 }
@@ -154,18 +167,25 @@ void noisyTail(const QString &directory) {
         control<QCheckBox>(*d, ("autoMaskCriterion" + QString::number(k)).toUtf8().constData())->setChecked(false);
       auto *analyse = control<QPushButton>(*d, "autoMaskAnalyze"), *apply = control<QPushButton>(*d, "autoMaskApply");
       auto *table = control<QTableWidget>(*d, "autoMaskCandidates");
-      analyse->click(); check(table->rowCount() == 3 && apply->isEnabled(), "Uncertainty-only review omitted noisy endpoints");
+      analyse->click();
+      check(!analyse->isEnabled() && !apply->isEnabled(), "Analysis blocked the UI or exposed pending masks");
+      control<QProgressDialog>(*d, "autoMaskProgress")->cancel();
+      waitFor([&] { return analyse->isEnabled(); }, "Detailed review cancellation timed out");
+      check(!apply->isEnabled() && table->rowCount() == 0, "Cancelled review published candidates");
+      analyseAndWait(analyse); check(table->rowCount() == 3 && apply->isEnabled(), "Uncertainty-only review omitted noisy endpoints");
       for(int i = 0; i < table->rowCount(); ++i)
         check(table->item(i, 0)->checkState() == Qt::Checked && table->item(i, 7)->text().toDouble() > 1., "Uncertainty suggestions or ratio missing");
       auto *criterion = control<QCheckBox>(*d, "autoMaskCriterion3"); criterion->setChecked(false);
       check(!analyse->isEnabled() && !apply->isEnabled() && table->rowCount() == 0 && !control<QDoubleSpinBox>(*d, "autoMaskRhoError")->isEnabled(), "Disabled uncertainty left stale suggestions or active settings");
       criterion->setChecked(true);
+      analyse->click();
       control<QDoubleSpinBox>(*d, "autoMaskRhoError")->setValue(300.);
+      check(analyse->isEnabled() && !apply->isEnabled(), "Changed settings retained a running analysis");
       control<QDoubleSpinBox>(*d, "autoMaskPhaseError")->setValue(90.);
-      analyse->click(); check(!apply->isEnabled() && table->rowCount() == 0, "UI ignored custom uncertainty limits");
+      analyseAndWait(analyse); check(!apply->isEnabled() && table->rowCount() == 0, "UI ignored custom uncertainty limits");
       control<QDoubleSpinBox>(*d, "autoMaskRhoError")->setValue(50.);
       control<QDoubleSpinBox>(*d, "autoMaskPhaseError")->setValue(15.);
-      analyse->click(); check(table->rowCount() == 3 && apply->isEnabled(), "Restored uncertainty limits failed");
+      analyseAndWait(analyse); check(table->rowCount() == 3 && apply->isEnabled(), "Restored uncertainty limits failed");
       const auto artifacts = qEnvironmentVariable("EDITOOLS_TEST_ARTIFACT_DIR");
       if(!artifacts.isEmpty()) { QApplication::processEvents(); d->grab().save(artifacts + "/auto-mask-uncertainty.png"); }
       check(bytes(survey) == original, "Uncertainty preview changed errors or masks");
@@ -229,10 +249,6 @@ void tippers(const QString &directory) {
   options.components[2] = false;
   for(const auto &p : AutoMask::analyse(survey, {"A"}, options).points) check(p.component != RealTzx, "Disabled tipper component analysed");
 }
-void settle() {
-  QElapsedTimer clock; clock.start();
-  while(clock.elapsed() < 230) { QApplication::processEvents(); QThread::msleep(5); }
-}
 void workflow(const QString &directory) {
   auto survey = std::make_shared<MTSurveyData>(fixture(directory, false));
   for(const auto *name : {"A", "C"}) survey->get_station_data(name).set_data(1./16., {RealTzx, ImagTzx}, {.1, .2}, {.2, .2});
@@ -251,48 +267,60 @@ void workflow(const QString &directory) {
   list->setCurrentItem(list->topLevelItem(0)); list->clearSelection(); list->topLevelItem(0)->setSelected(true); list->topLevelItem(2)->setSelected(true);
   auto *rho = control<QCustomPlot>(window, "plot11"), *phase = control<QCustomPlot>(window, "plot12"), *tip = control<QCustomPlot>(window, "plot21"), *pt = control<QCustomPlot>(window, "plot22");
   auto markers = [](QCustomPlot *plot) { int n = 0; for(int i = 0; i < plot->itemCount(); ++i) n += plot->item(i)->objectName() == "autoMaskMarker"; return n; };
+  auto *status = control<QLabel>(window, "autoMaskStatus");
+  const auto waitPreview = [&] {
+    waitFor([&] { return !status->text().endsWith("pending"); }, "Station preview timed out");
+  };
   for(const auto *name : {"actionAuto_mask_check0", "actionAuto_mask_check1", "actionAuto_mask_check2"}) action(name)->setChecked(false);
-  action("actionAuto_mask_preview")->setChecked(true); settle();
+  action("actionAuto_mask_preview")->setChecked(true); waitPreview();
   check(markers(rho) == 2 && markers(phase) == 2 && markers(tip) == 2 && markers(pt) == 1, "Main plots omitted candidates or linked markers");
   check(!action("actionUndo")->isEnabled(), "Preview wrote history");
   rho->xAxis->setRange(2., 100.); rho->yAxis->setRange(1., 1000.);
-  action("actionAuto_mask_Tzx")->setChecked(false); settle(); check(markers(tip) == 0 && markers(rho) == 2, "Component switch left tipper preview");
+  action("actionAuto_mask_Tzx")->setChecked(false); waitPreview(); check(markers(tip) == 0 && markers(rho) == 2, "Component switch left tipper preview");
   check(rho->xAxis->range() == QCPRange(2., 100.) && rho->yAxis->range() == QCPRange(1., 1000.), "Auto-mask refresh reset zoom");
-  action("actionAuto_mask_Tzx")->setChecked(true); settle();
+  action("actionAuto_mask_Tzx")->setChecked(true); waitPreview();
   check(tip->legend->itemCount() == 2 && markers(tip) == 2, "Default TF tipper arrow candidates missing");
   action("actionAuto_mask_preview")->setChecked(false); check(markers(rho) == 0 && markers(tip) == 0, "Disabling preview left markers");
-  action("actionAuto_mask_preview")->setChecked(true); settle();
+  action("actionAuto_mask_preview")->setChecked(true); waitPreview();
   action("actionAuto_mask_apply_next")->trigger();
   check(list->currentItem()->text(0) == "B" && list->selectedItems().size() == 1 && list->topLevelItem(1)->isSelected(), "Apply/next did not select the new station");
-  check(!action("actionAuto_mask_apply")->isEnabled(), "Navigation retained stale Apply"); settle();
+  check(!action("actionAuto_mask_apply")->isEnabled(), "Navigation retained stale Apply"); waitPreview();
   auto *map = control<QCustomPlot>(window, "mapPlot");
   check(map->graph(1)->dataCount() == 1, "Navigation must highlight exactly the current station on the map");
   const auto position = survey->get_station_data("B").position();
   check(std::abs(map->graph(1)->data()->constBegin()->key - position[1]) < 1e-8 && std::abs(map->graph(1)->data()->constBegin()->value - position[0]) < 1e-8, "Map highlight did not follow next station");
   check(control<QLabel>(window, "autoMaskStatus")->text().contains("B:"), "Current station not identified after navigation");
   check(tip->graph(4)->dataCount() == 0 && tip->graph(6)->dataCount() == 0, "Apply current also masked next station");
-  action("actionAuto_mask_previous")->trigger(); settle();
+  action("actionAuto_mask_previous")->trigger(); waitPreview();
   check(rho->graph(5)->dataCount() == 1 && rho->graph(4)->dataCount() == 1 && tip->graph(4)->dataCount() == 1 && tip->graph(6)->dataCount() == 1, "Apply missed previewed Z or tipper masks");
-  action("actionUndo")->trigger(); settle();
+  action("actionUndo")->trigger(); waitPreview();
   check(!action("actionUndo")->isEnabled() && rho->graph(5)->dataCount() == 0 && tip->graph(4)->dataCount() == 0 && markers(tip) == 2, "Undo did not restore masks and preview");
   list->clearSelection(); list->topLevelItem(0)->setSelected(true); list->topLevelItem(2)->setSelected(true);
-  QTimer::singleShot(0, [&] { if(auto *p = window.findChild<QProgressDialog *>("autoMaskBatchProgress")) p->cancel(); });
-  action("actionAuto_mask_selected")->trigger(); settle();
+  auto *batch = action("actionAuto_mask_selected");
+  batch->trigger();
+  check(!batch->isEnabled() && !action("actionUndo")->isEnabled(), "Batch ran synchronously or permitted duplicate apply");
+  control<QProgressDialog>(window, "autoMaskBatchProgress")->cancel();
+  waitFor([&] { return batch->isEnabled(); }, "Batch cancellation timed out");
   check(!action("actionUndo")->isEnabled() && tip->graph(4)->dataCount() == 0, "Cancelled batch applied changes");
-  action("actionAuto_mask_selected")->trigger(); settle();
+  batch->trigger();
+  list->topLevelItem(2)->setSelected(false);
+  check(batch->isEnabled(), "Selection change retained a pending batch");
+  list->topLevelItem(2)->setSelected(true);
+  batch->trigger();
+  waitFor([&] { return batch->isEnabled(); }, "Batch did not finish");
   check(tip->graph(4)->dataCount() == 1 && rho->graph(5)->dataCount() == 1, "Batch missed current selected station");
-  action("actionAuto_mask_next")->trigger(); settle(); check(tip->graph(4)->dataCount() == 0 && tip->graph(6)->dataCount() == 0, "Batch changed unselected station");
-  action("actionAuto_mask_next")->trigger(); settle(); check(tip->graph(4)->dataCount() == 1 && rho->graph(5)->dataCount() == 0, "Batch missed second selection or propagated tipper to Z");
+  action("actionAuto_mask_next")->trigger(); waitPreview(); check(tip->graph(4)->dataCount() == 0 && tip->graph(6)->dataCount() == 0, "Batch changed unselected station");
+  action("actionAuto_mask_next")->trigger(); waitPreview(); check(tip->graph(4)->dataCount() == 1 && rho->graph(5)->dataCount() == 0, "Batch missed second selection or propagated tipper to Z");
   check(list->selectedItems().size() == 1 && list->topLevelItem(2)->isSelected(), "Navigation did not select the new station");
-  action("actionUndo")->trigger(); settle(); check(!action("actionUndo")->isEnabled() && tip->graph(4)->dataCount() == 0, "Selected-site batch was not one Undo step");
-  action("actionRedo")->trigger(); settle(); check(tip->graph(4)->dataCount() == 1, "Batch redo failed");
+  action("actionUndo")->trigger(); waitPreview(); check(!action("actionUndo")->isEnabled() && tip->graph(4)->dataCount() == 0, "Selected-site batch was not one Undo step");
+  action("actionRedo")->trigger(); waitPreview(); check(tip->graph(4)->dataCount() == 1, "Batch redo failed");
   list->clearSelection(); check(!action("actionAuto_mask_selected")->isEnabled(), "Batch enabled for empty selection");
   list->setCurrentItem(list->topLevelItem(5), 0, QItemSelectionModel::NoUpdate); check(!action("actionAuto_mask_next")->isEnabled(), "Next enabled beyond last station");
   const auto artifacts = qEnvironmentVariable("EDITOOLS_TEST_ARTIFACT_DIR");
   if(!artifacts.isEmpty()) {
-    list->setCurrentItem(list->topLevelItem(1), 0, QItemSelectionModel::NoUpdate); settle();
+    list->setCurrentItem(list->topLevelItem(1), 0, QItemSelectionModel::NoUpdate); waitPreview();
     action("actionClassic_menus")->setChecked(false); control<QTabBar>(window, "ribbonTabs")->setCurrentIndex(2);
-    window.showNormal(); window.resize(1500, 900); settle(); window.grab().save(artifacts + "/auto-mask-workflow.png");
+    window.showNormal(); window.resize(1500, 900); QApplication::processEvents(); window.grab().save(artifacts + "/auto-mask-workflow.png");
   }
 }
 void dialog(const QString &directory) {
@@ -311,7 +339,7 @@ void dialog(const QString &directory) {
         control<QCheckBox>(*d, "autoMaskCriterion3")->setChecked(false);
         auto *rho = control<QCheckBox>(*d, "autoMaskCriterion0"); rho->setChecked(false);
         check(!control<QDoubleSpinBox>(*d, "autoMaskThreshold0")->isEnabled(), "Disabled check retained editable threshold");
-        analyse->click(); auto *table = control<QTableWidget>(*d, "autoMaskCandidates");
+        analyseAndWait(analyse); auto *table = control<QTableWidget>(*d, "autoMaskCandidates");
         check(apply->isEnabled() && table->rowCount() >= 1, "No candidates in dialog");
         check(pending(*d, 0) == 2 && pending(*d, 2) == 0 && pending(*d, 3) == 4, "Plot preview or linkage incorrect");
         check(bytes(*survey) == original, "Preview altered source data");
@@ -323,8 +351,8 @@ void dialog(const QString &directory) {
         check(pending(*d, 0) == 1 && pending(*d, 3) == 0, "Optional associated edits ignored");
         auto *period = control<QCheckBox>(*d, "autoMaskCriterion1"); period->setChecked(false);
         check(!apply->isEnabled() && table->rowCount() == 0, "Changed criteria left stale masks");
-        analyse->click(); check(!apply->isEnabled(), "Minimum agreement silently lowered");
-        control<QSpinBox>(*d, "autoMaskMinimumFlags")->setValue(1); analyse->click();
+        analyseAndWait(analyse); check(!apply->isEnabled(), "Minimum agreement silently lowered");
+        control<QSpinBox>(*d, "autoMaskMinimumFlags")->setValue(1); analyseAndWait(analyse);
         check(apply->isEnabled(), "Single enabled check cannot nominate candidates");
         control<QCheckBox>(*d, "autoMaskFlaggedOnly")->setChecked(false);
         check(table->rowCount() == 36, "All assessed points including tippers missing");
@@ -353,7 +381,7 @@ void dialog(const QString &directory) {
     check(changed == (mode == 2), "Apply/cancel result wrong");
     if(mode != 2) check(bytes(*survey) == original, "Cancel changed source");
   }
-  history.record("Auto masking");
+  history.recordMasks("Auto masking");
   auto expected = fixture(directory); expected.get_station_data("A").set_data_mask(RealZxy, 1./16., false);
   check(bytes(*survey) == bytes(expected), "Applied unselected masks or changed measured errors");
   history.stack().undo(); check(bytes(*survey) == original, "Undo failed");

@@ -1,5 +1,5 @@
 #include "ui/plots/ProfilePlots.h"
-#include "ui/analysis/ProfileWindow.h"
+#include "ui/analysis/profile/ProfileWindow.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -273,6 +273,18 @@ void dialog(const QString &directory) {
   check(!extracted->get_station_data("B").impedance_mask()[1][1], "Extraction loses masks");
   save(window, "profileCsv", directory + "/profile.csv");
   save(window, "profileSavePdf", directory + "/profile.pdf");
+  QCustomPlot centralMap;
+  ProfileWindow embedded(nullptr, {}, &centralMap);
+  embedded.setEmbedded();
+  embedded.setData(survey, responses);
+  embedded.restoreViewState(window.saveViewState());
+  check(control<QTableWidget>(embedded, "profileStations")->rowCount() == 3,
+        "Restoring a shared-map profile lost its corridor");
+  const auto plotCount = embedded.findChildren<QCustomPlot *>().size();
+  check(plotCount == 6, "Embedded profile constructed an unused map");
+  save(embedded, "profileSavePdf", directory + "/shared-profile.pdf");
+  check(embedded.findChildren<QCustomPlot *>().size() == plotCount && centralMap.graphCount() == 0,
+        "PDF export retained a hidden map or changed the shared map");
   QFile csv(directory + "/profile.csv");
   csv.open(QIODevice::ReadOnly);
   const auto bytes = csv.readAll();

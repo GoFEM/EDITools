@@ -22,7 +22,6 @@
 
 #include "app/MainWindow.h"
 #include "core/FitStatistics.h"
-#include "ui/analysis/ImpedanceAnalysisWindows.h"
 #include "ui/plots/RhoPlusOverlay.h"
 #include "ui_MainWindow.h"
 
@@ -32,6 +31,7 @@
 #include <stdexcept>
 
 #include <QMessageBox>
+#include <QCloseEvent>
 #include <QSettings>
 #include <QFileInfo>
 #include <QDir>
@@ -55,48 +55,35 @@
 #include "ui/workspace/SurveyHistory.h"
 #include "ui/workspace/CommandRibbon.h"
 #include "ui/workspace/TFViewControls.h"
-#include "ui/workspace/StationListDelegate.h"
-#include <QHeaderView>
+#include "app/StationNavigator.h"
 #include "ui/workspace/CommandIcons.h"
 #include <QUndoView>
 #include "ui/analysis/PeriodMapWindow.h"
-#include "ui/workspace/WorkspaceTabs.h"
+#include "app/WorkspaceController.h"
+#include "ui/workspace/WorkspaceView.h"
 #include "ui/dialogs/EDIImportDialog.h"
 #include "ui/SurveyReport.h"
 
 MainWindow::MainWindow(QWidget *parent) :
   QMainWindow(parent),
-  ui(new Ui::MainWindow)
+  ui(new Ui::MainWindow), session([this] { restoreSurveyView(); })
 {
   ui->setupUi(this);
-  ui->stationList->setItemDelegate(new StationListDelegate(ui->stationList));
-  ui->stationList->setHeaderLabels({tr("Station"), tr("# periods"), tr("Latitude (°)"), tr("Longitude (°)")});
-  ui->stationList->setRootIsDecorated(false);
-  ui->stationList->setItemsExpandable(false);
-  ui->stationList->setUniformRowHeights(true);
-  ui->stationList->setAlternatingRowColors(true);
-  ui->stationList->setSelectionBehavior(QAbstractItemView::SelectRows);
-  ui->stationList->header()->setSectionResizeMode(QHeaderView::Interactive);
-  ui->stationList->setColumnWidth(0, 150);
-  ui->stationList->setColumnWidth(1, 80);
-  ui->stationList->setColumnWidth(2, 115);
-  ui->stationList->setColumnWidth(3, 115);
-  ui->stationList->sortByColumn(0, Qt::AscendingOrder);
-  history.reset(new SurveyHistory([this] { restoreSurveyView(); }));
+  navigator = std::make_unique<StationNavigator>(ui->stationList);
   auto *edit = new QMenu(tr("Edit"), this);
   ui->menuBar->insertMenu(ui->menuData->menuAction(), edit);
-  auto *undo = history->stack().createUndoAction(this, tr("Undo"));
+  auto *undo = session.history.stack().createUndoAction(this, tr("Undo"));
   undo->setObjectName("actionUndo"); undo->setShortcut(QKeySequence::Undo); edit->addAction(undo);
-  auto *redo = history->stack().createRedoAction(this, tr("Redo"));
+  auto *redo = session.history.stack().createRedoAction(this, tr("Redo"));
   redo->setObjectName("actionRedo"); redo->setShortcuts(QKeySequence::Redo); edit->addAction(redo);
   auto *historyDialog = new QDialog(this, Qt::Window);
   historyDialog->setObjectName("surveyHistory"); historyDialog->setWindowTitle(tr("Survey history"));
   auto *historyLayout = new QVBoxLayout(historyDialog);
-  auto *view = new QUndoView(&history->stack(), historyDialog);
+  auto *view = new QUndoView(&session.history.stack(), historyDialog);
   view->setEmptyLabel(tr("Start of retained history")); historyLayout->addWidget(view);
   view->setToolTip(tr("Select a step to undo or redo edits. The latest 20 edits are retained for this session. Loading a project starts a new history. Resampling opens a separate survey with its own history."));
   auto *original = new QPushButton(tr("Open original survey"), historyDialog); historyLayout->addWidget(original);
-  connect(original, &QPushButton::clicked, this, [this] { if(auto data=history->original()) openSurveyCopy(std::move(data)); });
+  connect(original, &QPushButton::clicked, this, [this] { if(auto data=session.history.original()) openSurveyCopy(std::move(data)); });
   historyDialog->resize(420, 360);
   auto *historyAction = edit->addAction(tr("History…")); historyAction->setObjectName("actionSurvey_history");
   connect(historyAction, &QAction::triggered, historyDialog, [historyDialog] { historyDialog->show(); historyDialog->raise(); });
@@ -149,7 +136,7 @@ MainWindow::MainWindow(QWidget *parent) :
   }));
   connect(rhoPlusAction,&QAction::toggled,this,[this]{updatePlots(false);});
   for(const auto &plot: plotHandlers) {
-    connect(plot.get(), &MTDataPlot::observationsChanged, this, [this] { history->record(tr("Edit masks")); updatePlots(false); refreshAnalysisWindows(); });
+    connect(plot.get(), &MTDataPlot::observationsChanged, this, [this] { session.history.recordMasks(tr("Edit masks"), {navigator->current().toStdString()}); updatePlots(false); refreshAnalysisWindows(); });
     connect(plot.get(), &MTDataPlot::componentVisibilityChanged, this, [this] { updatePlots(); });
   }
 
@@ -160,13 +147,13 @@ MainWindow::MainWindow(QWidget *parent) :
   auto *topography = ui->menuCoordinates->addAction(tr("Topography…"));
   topography->setObjectName("actionTopography");
   connect(topography, &QAction::triggered, this, [this] {
-    if(!mtSurvey) { QMessageBox::information(this,tr("Topography"),tr("Load a survey first.")); return; }
+    if(!session.survey) { QMessageBox::information(this,tr("Topography"),tr("Load a survey first.")); return; }
     try {
-      TopographyDialog dialog(this,*mtSurvey,[this] {
-        mapBackground->setTopography(mtSurvey->topography());ui->mapPlot->replot();refreshAnalysisWindows();
+      TopographyDialog dialog(this,*session.survey,[this] {
+        mapBackground->setTopography(session.survey->topography());ui->mapPlot->replot();refreshAnalysisWindows();
       });
       dialog.exec();
-      history->record(tr("Topography / elevations"));
+      session.history.recordTerrain(tr("Topography / elevations"));
     } catch(const std::exception &e) { QMessageBox::warning(this,tr("Topography"),QString::fromUtf8(e.what())); }
   });
   auto *mapControls = new QWidget(ui->splitter_3); mapControls->setObjectName("surveyMapControls");
@@ -182,10 +169,6 @@ MainWindow::MainWindow(QWidget *parent) :
   layersAction->setObjectName("actionMap_layers");
   layersAction->setMenu(layersButton->menu());
   layersAction->setToolTip(layersButton->toolTip());
-  auto *terrainButton = new QPushButton(tr("Topography…"),mapControls);
-  terrainButton->setObjectName("openTopography");mapActions->addWidget(terrainButton);
-  connect(terrainButton,&QPushButton::clicked,topography,&QAction::trigger);
-  connect(topography, &QAction::changed, terrainButton, [terrainButton, topography] { terrainButton->setEnabled(topography->isEnabled()); });
   mapActions->addStretch();
   auto *mapsButton = new QPushButton(tr("Maps…"), mapControls);
   mapsButton->setObjectName("openPeriodMaps");
@@ -198,65 +181,49 @@ MainWindow::MainWindow(QWidget *parent) :
   auto *profileAction = ui->menuCoordinates->addAction(tr("2D profile analysis…"));
   profileAction->setObjectName("actionProfile_analysis");
   profileAction->setToolTip(tr("Draw a profile corridor and view resistivity, phase, tensor sections and strike roses."));
-  auto *profileButton = new QPushButton(tr("2D profile…"), mapControls);
-  profileButton->setObjectName("openProfile");
-  profileButton->setToolTip(profileAction->toolTip());
-  mapActions->addWidget(profileButton);
-  connect(profileButton, &QPushButton::clicked, profileAction, &QAction::trigger);
-  connect(profileAction, &QAction::changed, profileButton, [profileButton, profileAction] { profileButton->setEnabled(profileAction->isEnabled()); });
-  connect(profileAction, &QAction::triggered, this, [this] { openWorkspace("profile"); });
+  connect(profileAction, &QAction::triggered, this, [this] { workspace->openWorkspace("profile"); });
   auto *periodLayoutAction = ui->menuData->addAction(tr("Period layout / Resampling…"));
   periodLayoutAction->setObjectName("actionPeriod_layout");
-  connect(periodLayoutAction, &QAction::triggered, this, [this] { openWorkspace("periods"); });
+  connect(periodLayoutAction, &QAction::triggered, this, [this] { workspace->openWorkspace("periods"); });
   auto *compare = ui->menuData->addAction(tr("Compare neighbouring stations…"));
   compare->setObjectName("actionCompare_stations");
-  connect(compare, &QAction::triggered, this, [this] { openWorkspace("comparison"); });
+  connect(compare, &QAction::triggered, this, [this] { workspace->openWorkspace("comparison"); });
   auto *validityAction = ui->menuData->addAction(tr("Impedance validity / Rho+…"));
   auto *polarityAction = ui->menuData->addAction(tr("Polarity review…"));
   polarityAction->setObjectName("actionPolarity_review");
   polarityAction->setToolTip(tr("Review likely polarity reversals against neighbouring stations, preview channel corrections and apply with Undo support."));
-  connect(polarityAction, &QAction::triggered, this, [this] { openWorkspace("polarity"); });
+  connect(polarityAction, &QAction::triggered, this, [this] { workspace->openWorkspace("polarity"); });
   validityAction->setObjectName("actionImpedance_validity");
-  connect(validityAction, &QAction::triggered, this, [this] { openWorkspace("validity"); });
+  connect(validityAction, &QAction::triggered, this, [this] { workspace->openWorkspace("validity"); });
   auto *averagesAction = ui->menuData->addAction(tr("Survey impedance averages…"));
   averagesAction->setObjectName("actionSurvey_averages");
-  connect(averagesAction, &QAction::triggered, this, [this] { openWorkspace("average"); });
+  connect(averagesAction, &QAction::triggered, this, [this] { workspace->openWorkspace("average"); });
   linkTensorMasksAction = ui->menuData->addAction(tr("Link Z / PT masks"));
   linkTensorMasksAction->setObjectName("actionLink_tensor_masks");
   linkTensorMasksAction->setCheckable(true); linkTensorMasksAction->setChecked(true);
   linkTensorMasksAction->setToolTip(tr("Link mask and unmask edits at the same period: a selected Z component affects all PT entries; a selected PT entry affects all Z components. Phi = Re(Z)^-1 Im(Z), so there is no one-to-one mapping in general 3D. Independently, Zxy edits also affect Zxx, and Zyx edits also affect Zyy. Tippers remain independent. Toggling this option does not alter existing masks."));
   connect(linkTensorMasksAction, &QAction::toggled, this, [this](bool on) {
     for(const auto &plot: plotHandlers) plot->set_link_tensor_masks(on);
-    if(workspaces) for(int i = 1; i < workspaces->count(); ++i) {
-      if(auto *view = dynamic_cast<PeriodMapWindow *>(workspaces->widget(i))) view->setLinkTensorMasks(on);
-      if(auto *view = dynamic_cast<ImpedanceValidityWindow *>(workspaces->widget(i))) view->setLinkTensorMasks(on);
-    }
+    if(workspace) workspace->setLinkTensorMasks(on);
   });
   auto *groupMasks = edit->addAction(tr("Group masking…"));
   groupMasks->setObjectName("actionGroup_masking");
   groupMasks->setToolTip(tr("Mask or unmask chosen periods and components across the selected stations, with one Undo step."));
   connect(groupMasks, &QAction::triggered, this, [this] {
-    if(!mtSurvey) return;
-    std::set<std::string> names;
-    for(const auto *item : ui->stationList->selectedItems()) names.insert(item->text(0).toStdString());
-    if(names.empty() || !editGroupMasks(this, *mtSurvey, names, linkTensorMasksAction->isChecked())) return;
-    history->record(tr("Group masking"));
+    if(!session.survey) return;
+    const auto names = navigator->selected();
+    if(names.empty() || !editGroupMasks(this, *session.survey, names, linkTensorMasksAction->isChecked())) return;
+    session.history.recordMasks(tr("Group masking"), names);
     updatePlots(false); refreshAnalysisWindows();
   });
-  autoMaskWorkflow = new AutoMaskWorkflow(*this, *history, plotHandlers, linkTensorMasksAction);
+  autoMaskWorkflow = new AutoMaskWorkflow(*this, session.history, plotHandlers, linkTensorMasksAction);
   connect(ui->stationList->model(), &QAbstractItemModel::layoutChanged, this, [this] { updateActionAvailability(); });
   connect(autoMaskWorkflow, &AutoMaskWorkflow::masksApplied, this, [this] { updatePlots(false); refreshAnalysisWindows(); });
-  connect(autoMaskWorkflow, &AutoMaskWorkflow::reviewRequested, this, [this] { openWorkspace("automask"); });
-  connect(autoMaskWorkflow, &AutoMaskWorkflow::settingsRequested, this, [this] { workspaces->setCurrentIndex(0); ribbon->showPage("Mask settings"); });
+  connect(autoMaskWorkflow, &AutoMaskWorkflow::reviewRequested, this, [this] { workspace->openWorkspace("automask"); });
+  connect(autoMaskWorkflow, &AutoMaskWorkflow::settingsRequested, this, [this] { workspace->showTF(); ribbon->showPage("Mask settings"); });
 
-  connect(autoMaskWorkflow, &AutoMaskWorkflow::navigateRequested, this, [this](int direction) {
-    const int row = ui->stationList->indexOfTopLevelItem(ui->stationList->currentItem()) + direction;
-    if(row >= 0 && row < ui->stationList->topLevelItemCount()) {
-      auto *item = ui->stationList->topLevelItem(row);
-      ui->stationList->setCurrentItem(item, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-      ui->stationList->scrollToItem(item);
-    }
-  });
+  connect(autoMaskWorkflow, &AutoMaskWorkflow::navigateRequested, this,
+          [this](int direction) { navigator->step(direction); });
   auto *autoMenu = new QMenu(tr("Auto mask"), this); ui->menuBar->insertMenu(ui->menuData->menuAction(), autoMenu);
   for(const char *name : {"actionAuto_mask_preview", "actionAuto_mask_settings", "actionAuto_masking", "actionAuto_mask_previous", "actionAuto_mask_next",
        "actionAuto_mask_apply", "actionAuto_mask_apply_next", "actionAuto_mask_selected", "actionAuto_mask_check0", "actionAuto_mask_check1",
@@ -289,19 +256,19 @@ MainWindow::MainWindow(QWidget *parent) :
   ui->splitter_3->setCollapsible(ui->splitter_3->indexOf(mapControls), false);
   connect(mapCoordinateSwitch, &QComboBox::currentIndexChanged, this, &MainWindow::updateMap);
   connect(mapCenterUtm, &QCheckBox::toggled, this, [this](bool centered) {
-    if(!mtSurvey) return;
+    if(!session.survey) return;
     try {
-      const auto geographic = mtSurvey->geographic_locations();
-      const auto settings = mtSurvey->coordinates().utm ? mtSurvey->coordinates() :
+      const auto geographic = session.survey->geographic_locations();
+      const auto settings = session.survey->coordinates().utm ? session.survey->coordinates() :
         SurveyCoordinates::suggested(geographic);
-      mtSurvey->set_coordinates(SurveyCoordinates::calculate(geographic, settings.zone,
+      session.survey->set_coordinates(SurveyCoordinates::calculate(geographic, settings.zone,
                                                             settings.north, centered));
-      history->record(tr("Center UTM coordinates"));
+      session.history.recordCoordinates(tr("Center UTM coordinates"));
       updateMap();
       refreshAnalysisWindows();
     } catch(const std::exception &e) {
       const QSignalBlocker blocker(mapCenterUtm);
-      mapCenterUtm->setChecked(mtSurvey->coordinates().centered);
+      mapCenterUtm->setChecked(session.survey->coordinates().centered);
       QMessageBox::warning(this, tr("Map coordinates"), QString::fromUtf8(e.what()));
     }
   });
@@ -321,9 +288,9 @@ MainWindow::MainWindow(QWidget *parent) :
       syncingPeriods = false;
       if(viewControls) viewControls->refreshRange();
     });
-  setupWorkspace();
+  workspace = std::make_unique<WorkspaceController>(*this);
   setupRibbon();
-  activateWorkspace();
+  workspace->activateWorkspace();
   for(auto *plot: {plot11, plot12}) for(auto *rect: plot->axisRects())
     connect(rect->axis(QCPAxis::atLeft), qOverload<const QCPRange &>(&QCPAxis::rangeChanged), this,
             [this] { viewControls->refreshRange(); });
@@ -363,129 +330,30 @@ void MainWindow::setupTransferFunctionView()
   ui->splitter->setSizes({170, 180});
 }
 
-void MainWindow::setupRibbon()
-{
-  const auto command = [this](const char *name, const QString &label, const char *glyph = nullptr, bool needsSurvey = false) {
-    auto *action = findChild<QAction *>(QLatin1String(name));
-    Q_ASSERT(action);
-    action->setIconText(label);
-    if(glyph) action->setIcon(commandIcon(glyph));
-    if(needsSurvey) surveyActions.push_back(action);
-    return action;
-  };
-  auto *open = command("actionLoad_project", tr("Open"), "folder-open");
-  auto *save = command("actionSave_project", tr("Save"), "save", true);
-  auto *undo = command("actionUndo", tr("Undo"), "arrow-undo");
-  auto *redo = command("actionRedo", tr("Redo"), "arrow-redo");
-  viewControls = new TFViewControls(this, [this](int i) { return viewRange(i); },
-    [this](int i, TFViewRange range) { setViewRange(i, range); }, [this] { applyViewStyle(); });
-  auto *fit = ui->menuPlot->addAction(tr("Fit all TF axes"));
-  fit->setObjectName("actionFit_TF_axes"); fit->setIcon(commandIcon("arrow-expand"));
-  connect(fit, &QAction::triggered, this, [this] {
-    for(int i = 0; i < 5; ++i) { auto range = viewRange(i); range.automatic = true; setViewRange(i, range); }
-  });
-  auto *reset = ui->menuPlot->addAction(tr("Reset TF appearance"));
-  reset->setObjectName("actionReset_TF_appearance"); reset->setIcon(commandIcon("arrow-undo"));
-  connect(reset, &QAction::triggered, this, [this] { viewControls->setStyle({}); applyViewStyle(); });
-  const auto action = [this](const char *name) { return findChild<QAction *>(name); };
-  auto *link = command("actionLink_tensor_masks", tr("Link Z / PT"), "link");
-  auto *mask = command("actionActivate_masking_mode", tr("Masking mode"), "edit");
-  auto viewGroups = viewControls->groups();
-  viewGroups.push_back({tr("Display"), {command("actionShow_error_bars", tr("Error bars"), "ruler"),
-    command("actionPhase_wrap", tr("Wrap phase"), "arrow-repeat-all"), fit, reset}});
-
-  const std::vector<CommandRibbon::Page> workspacePages{
-    {tr("&Project"), {
-      {tr("Project"), {open, save}},
-      {tr("Import"), {command("actionLoad_EDI", tr("EDI files"), "document-arrow-down"),
-                      command("actionLoad_responses", tr("Responses"), "data-line")}}
-    }, "Project"},
-    {tr("&Edit"), {
-      {tr("History"), {undo, redo, command("actionSurvey_history", tr("History"), "history")}},
-      {tr("Masks"), {mask, link, command("actionGroup_masking", tr("Group masking"), "select-all-on", true)}},
-      {tr("Periods"), {command("actionPeriod_layout", tr("Layout / resample"), "table", true),
-                       command("actionDecimate", tr("Decimate"), "filter", true)}},
-      {tr("Errors"), {command("actionSet_error_floor", tr("Error floors"), "options", true)}}
-    }, "Edit"},
-    {tr("&Views"), {
-      {tr("Validity"), {command("actionImpedance_validity", tr("Rho+ analysis"), "data-line", true),
-                        command("actionPolarity_review", tr("Polarity review"), "arrow-swap", true)}},
-      {tr("Compare"), {command("actionCompare_stations", tr("Neighbours"), "people-community", true),
-                       command("actionSurvey_averages", tr("Survey averages"), "math-symbols", true)}},
-      {tr("Data fit"), {command("actionFit_statistics", tr("Statistics / RMS"), "data-histogram", true)}},
-      {tr("Maps and profiles"), {command("actionPeriod_maps", tr("PT / induction"), "map", true),
-                                 command("actionProfile_analysis", tr("2D profile"), "map", true)}},
-      {tr("Workspace"), {command("actionNew_view", tr("New view"), nullptr, true), action("actionDuplicate_view"),
-                         action("actionRename_view"), action("actionClose_view"), action("actionReopen_view"),
-                         action("actionStation_navigator")}}
-    }, "Views"},
-    {tr("&Export"), {
-      {tr("Active view"), {command("actionView_png", tr("PNG"), "image", true),
-                           command("actionView_pdf", tr("PDF"), "document-pdf"), command("actionView_csv", tr("CSV"))}},
-      {tr("Survey"), {command("actionExport_survey_report", tr("Survey PDF"), "document-pdf", true),
-                      command("actionExport_native_MT", tr("Native MT"), "document-arrow-up", true),
-                      command("actionExport_in_GoFEM", tr("GoFEM"), "document-arrow-up", true)}}
-    }, "Export"}
-  };
-  tfTools = {
-    {tr("TF tools"), {
-      {tr("Station map"), {command("actionShow_station_names", tr("Station names"), "text-field")}},
-      {tr("Coordinates"), {command("actionConvert_UTM", tr("UTM / origin"), "my-location", true),
-                           command("actionGeographic_coordinates", tr("Geographic"), "globe", true)}},
-      {tr("Background"), {command("actionMap_layers", tr("Map layers"), "layer"),
-                          command("actionTopography", tr("Topography"), "mountain-location-top", true)}},
-      {tr("Guides"), {command("actionShow_rho_plus", tr("Rho+ guides"), "data-line"), mask}}
-    }, "TF tools"},
-    {tr("TF appearance"), viewGroups, "TF appearance"},
-    {tr("Auto &mask"), {
-      {tr("Preview"), {command("actionAuto_mask_preview", tr("Preview"), "eye"),
-                       command("actionAuto_mask_settings", tr("Settings"), "settings"),
-                       command("actionAuto_masking", tr("Detailed review"), "table")}},
-      {tr("Station"), {command("actionAuto_mask_previous", tr("Previous"), "chevron-left"),
-                       command("actionAuto_mask_next", tr("Next"), "chevron-right"),
-                       command("actionAuto_mask_apply", tr("Apply"), "checkmark"),
-                       command("actionAuto_mask_apply_next", tr("Apply + next"), "checkmark-circle")}},
-      {tr("Batch"), {command("actionAuto_mask_selected", tr("Apply to selected"), "select-all-on"),
-                     command("actionAuto_mask_pair", tr("Pair diagonals"), "link"), link}},
-      {tr("Checks"), {command("actionAuto_mask_check0", tr("Rho+")), command("actionAuto_mask_check1", tr("Period outliers")),
-                      command("actionAuto_mask_check2", tr("Neighbours")), command("actionAuto_mask_check3", tr("Uncertainty"))}},
-      {tr("Components"), {action("actionAuto_mask_XY"), action("actionAuto_mask_YX"),
-                          action("actionAuto_mask_Tzx"), action("actionAuto_mask_Tzy")}}
-    }, "Auto mask"}
-  };
-  for(const auto &page: autoMaskWorkflow->settingsView()->toolPages()) tfTools.push_back(page);
-  ui->actionAbout_EDI_Tools->setIcon(commandIcon("info"));
-  ribbon = new CommandRibbon(*this, {open, save, undo, redo}, workspacePages, ui->actionAbout_EDI_Tools);
-  updateActionAvailability();
-}
-
 void MainWindow::updateActionAvailability()
 {
-  const bool hasData = mtSurvey && mtSurvey->n_stations();
+  const bool hasData = session.survey && session.survey->n_stations();
   for(auto *action : surveyActions) action->setEnabled(hasData);
   if(auto *action = findChild<QAction *>("actionGroup_masking"))
     action->setEnabled(hasData && !ui->stationList->selectedItems().isEmpty());
+  ui->actionSave_project->setEnabled(bool(session.survey));
   ui->actionSave_as_PDF->setEnabled(hasData && ui->stationList->currentItem());
   if(autoMaskWorkflow) {
-    std::set<std::string> selected;
-    for(const auto *item : ui->stationList->selectedItems()) selected.insert(item->text(0).toStdString());
-    autoMaskWorkflow->setSelection(std::move(selected), ui->stationList->currentIndex().row(),
+    autoMaskWorkflow->setSelection(navigator->selected(), ui->stationList->currentIndex().row(),
                                    ui->stationList->topLevelItemCount());
   }
 }
 
 void MainWindow::exportSurveyReport()
 {
-  if(!mtSurvey) { QMessageBox::information(this, tr("Survey report"), tr("Load a survey first.")); return; }
+  if(!session.survey) { QMessageBox::information(this, tr("Survey report"), tr("Load a survey first.")); return; }
   SurveyReport::Options options;
   options.errorBars = ui->actionShow_error_bars->isChecked();
   const auto plots = currentPlotOptions();
   options.phaseWrap = plots.phaseWrap;
   options.tipperArrows = true;
   options.mapLayers = mapBackground->layers();
-  auto *map = dynamic_cast<PeriodMapWindow *>(activeAnalysis());
-  for(int i = workspaces->count() - 1; !map && i > 0; --i)
-    map = dynamic_cast<PeriodMapWindow *>(workspaces->widget(i));
+  auto *map = workspace->reportMap();
   if(map) {
     options.mapSettings = map->displaySettings();
     options.useMapSettings = true;
@@ -494,7 +362,7 @@ void MainWindow::exportSurveyReport()
   for(unsigned i = 0; i < options.axes.size() && i < plots.axes.size(); ++i)
     options.axes[i] = {plots.axes[i].autoscale, plots.axes[i].lower, plots.axes[i].upper};
   const auto *selected = ui->responsesList->currentItem();
-  SurveyReport::show_dialog(this, *mtSurvey, mtResponses, selected ? selected->toolTip() : QString(), options, lastDirectory);
+  SurveyReport::show_dialog(this, *session.survey, session.responses, selected ? selected->toolTip() : QString(), options, lastDirectory);
   QSettings().setValue("lastDirectory", lastDirectory);
 }
 
@@ -582,8 +450,8 @@ void MainWindow::applyPlotOptions(const ProjectFile::PlotOptions &options)
 
 MainWindow::~MainWindow()
 {
-  clearWorkspace();
-  workspaces->disconnect(this);
+  workspace->clearWorkspace();
+  workspace.reset();
   delete ui;
 }
 
@@ -592,7 +460,7 @@ void MainWindow::on_actionLoad_EDI_triggered()
   const auto files = QFileDialog::getOpenFileNames(this, tr("Select EDI files"), lastDirectory, tr("EDI files (*.edi)"));
   if(files.isEmpty()) return;
   QString surveyName;
-  if(!mtSurvey) {
+  if(!session.survey) {
     bool accepted = false;
     surveyName = QInputDialog::getText(this, tr("New survey"), tr("Survey name:"), QLineEdit::Normal, "Survey", &accepted);
     if(!accepted) return;
@@ -600,7 +468,7 @@ void MainWindow::on_actionLoad_EDI_triggered()
   rememberDirectory(files.first());
   try {
     // Parse and review a copy: cancellation or a failed file leaves the open project intact.
-    auto candidate = mtSurvey ? std::make_shared<MTSurveyData>(*mtSurvey) : std::make_shared<MTSurveyData>(surveyName.toStdString());
+    auto candidate = session.survey ? std::make_shared<MTSurveyData>(*session.survey) : std::make_shared<MTSurveyData>(surveyName.toStdString());
     const auto oldNames = candidate->get_stations_names();
     const std::set<std::string> existing(oldNames.begin(), oldNames.end());
     std::vector<std::string> paths;
@@ -609,11 +477,11 @@ void MainWindow::on_actionLoad_EDI_triggered()
     std::set<std::string> incoming;
     for(const auto &name: candidate->get_stations_names()) if(!existing.count(name)) incoming.insert(name);
     if(!reviewEDIImport(this, *candidate, incoming, duplicates)) return;
-    if(mtSurvey) { mtSurvey->restore(*candidate); history->record(tr("Import EDI stations")); }
-    else { mtSurvey = std::move(candidate); history->reset(mtSurvey); }
-    projectFile.clear();
-    setWindowTitle(tr("MT Survey [%1]").arg(QString::fromStdString(mtSurvey->get_survey_name())));
-    createStationsList();
+    if(session.survey) { session.survey->restore(*candidate); session.history.recordStations(tr("Import EDI stations"), incoming); }
+    else { session.survey = std::move(candidate); session.history.reset(session.survey); }
+    session.path.clear();
+    setWindowTitle(tr("MT Survey [%1]").arg(QString::fromStdString(session.survey->get_survey_name())));
+    navigator->rebuild(*session.survey, false);
     updateMap();
     refreshAnalysisWindows();
     if(ui->stationList->topLevelItemCount()) ui->stationList->setCurrentItem(ui->stationList->topLevelItem(0));
@@ -622,30 +490,15 @@ void MainWindow::on_actionLoad_EDI_triggered()
   }
 }
 
-void MainWindow::createStationsList()
-{
-  const QSignalBlocker blocker(ui->stationList);
-  ui->stationList->clear();
-
-  const auto names = mtSurvey->get_stations_names();
-  for(unsigned i = 0; i < names.size(); ++i)
-  {
-    auto *item = new QTreeWidgetItem(ui->stationList, {QString::fromStdString(names[i])});
-    item->setCheckState(0, mtSurvey->is_active(names[i]) ? Qt::Checked : Qt::Unchecked);
-  }
-
-  ui->label->setText("Stations (" + QString("%1").arg(mtSurvey->n_stations()) + "):");
-}
-
 void MainWindow::updateMap()
 {
-  if(!mtSurvey) return;
-  const auto geographic = mtSurvey->geographic_locations();
+  if(!session.survey) return;
+  const auto geographic = session.survey->geographic_locations();
   SurveyCoordinates view;
   std::vector<std::array<double, 3>> locations;
   try {
     if(mapCoordinateSwitch->currentIndex() == 1 && !geographic.empty()) {
-      view = mtSurvey->coordinates();
+      view = session.survey->coordinates();
       if(!view.utm) {
         std::vector<std::array<double, 3>> valid;
         std::copy_if(geographic.begin(), geographic.end(), std::back_inserter(valid), SurveyCoordinates::validForUTM);
@@ -666,11 +519,11 @@ void MainWindow::updateMap()
   {
     const QSignalBlocker blocker(mapCenterUtm);
     mapCenterUtm->setEnabled(view.utm);
-    mapCenterUtm->setChecked(mtSurvey->coordinates().centered);
+    mapCenterUtm->setChecked(session.survey->coordinates().centered);
   }
   mapBackground->setCoordinates(view);
-  mapBackground->setTopography(mtSurvey->topography());
-  const auto &coordinates = view.utm ? view : mtSurvey->coordinates();
+  mapBackground->setTopography(session.survey->topography());
+  const auto &coordinates = view.utm ? view : session.survey->coordinates();
   mapHandler->set_coordinate_labels(view.utm, view.centered);
   coordinateInfoLabel->setText(coordinates.utm ?
     tr("WGS84 / UTM %1%2\nOrigin E: %3 m\nOrigin N: %4 m")
@@ -678,42 +531,10 @@ void MainWindow::updateMap()
       .arg(coordinates.origin_easting, 0, 'f', 3).arg(coordinates.origin_northing, 0, 'f', 3) :
     tr("Latitude / longitude (degrees)"));
   coordinateInfoLabel->setToolTip(QString::fromStdString(coordinates.description()));
-  mapHandler->set_data(locations, mtSurvey->get_stations_names());
-  syncCentralMap(true);
+  mapHandler->set_data(locations, session.survey->get_stations_names());
+  workspace->syncCentralMap(true);
   on_stationList_itemSelectionChanged();
-  if(auto *view = activeAnalysis()) view->setSharedMapActive(true, mapCoordinates);
-}
-
-void MainWindow::updateStationCoordinates(const SurveyCoordinates &view, const std::vector<std::array<double, 3>> &locations)
-{
-  const auto reference = QString::fromStdString(view.description());
-  const QSignalBlocker blocker(ui->stationList);
-  const bool sorting = ui->stationList->isSortingEnabled();
-  ui->stationList->setSortingEnabled(false);
-  const auto names = mtSurvey->get_stations_names();
-  ui->stationList->setHeaderLabels({tr("Station"), tr("# periods"),
-    view.utm ? (view.centered ? tr("East offset (m)") : tr("Easting (m)")) : tr("Latitude (°)"),
-    view.utm ? (view.centered ? tr("North offset (m)") : tr("Northing (m)")) : tr("Longitude (°)")});
-  std::map<std::string, std::array<double, 3>> byName;
-  for(size_t i = 0; i < names.size() && i < locations.size(); ++i) byName.emplace(names[i], locations[i]);
-  for(int i = 0; i < ui->stationList->topLevelItemCount(); ++i) {
-    auto *item = ui->stationList->topLevelItem(i);
-    const auto found = byName.find(item->text(0).toStdString());
-    const auto p = found == byName.end() ? std::array<double, 3>{NAN, NAN, NAN} : found->second;
-    const auto text = !std::isfinite(p[0]) || !std::isfinite(p[1]) ? tr("Coordinates unavailable") :
-      view.utm ? tr("E %1  N %2 m").arg(p[1], 0, 'f', 1).arg(p[0], 0, 'f', 1) :
-                 tr("Lat %1°  Lon %2°").arg(p[0], 0, 'f', 4).arg(p[1], 0, 'f', 4);
-    item->setData(0, StationListDelegate::Coordinates, text);
-    item->setData(0, StationListDelegate::CoordinateReference, reference);
-    for(int column = 2; column < 4; ++column) {
-      const double value = p[view.utm ? 3 - column : column - 2];
-      item->setData(column, Qt::DisplayRole, std::isfinite(value) ? QVariant(value) : QVariant(tr("—")));
-      item->setData(column, StationListDelegate::CoordinatePrecision, view.utm ? 1 : 4);
-      item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
-    }
-  }
-  updateStationDetails();
-  ui->stationList->setSortingEnabled(sorting);
+  if(auto *view = workspace->activeAnalysis()) view->setSharedMapActive(true, mapCoordinates);
 }
 
 void MainWindow::updatePlots(bool rescaleAxes)
@@ -723,13 +544,14 @@ void MainWindow::updatePlots(bool rescaleAxes)
   updateActionAvailability();
   rhoPlusOverlay->hide();
   QTreeWidgetItem* item = ui->stationList->currentItem();
-  if(auto *view = activeAnalysis()) view->selectStation(currentStationName());
+  if(auto *view = workspace ? workspace->activeAnalysis() : nullptr) view->selectStation(navigator->current());
   if(stationHeading) {
     stationHeading->setText(item ? item->text(0) : tr("No station selected"));
     stationHeading->setToolTip(stationHeading->text());
   }
-  if(autoMaskWorkflow) autoMaskWorkflow->setData(mtSurvey, item ? item->text(0) : QString());
+  if(autoMaskWorkflow) autoMaskWorkflow->setData(session.survey, item ? item->text(0) : QString());
   if(item == nullptr) {
+    ui->label->setText(tr("Stations (%1)").arg(session.survey ? session.survey->n_stations() : 0));
     ui->statusBar->clearMessage();
     for(auto &plot: plotHandlers) plot->clear_observed_data();
     rhoPlusOverlay->update(nullptr,rhoPlusAction->isChecked(),ui->actionPhase_wrap->isChecked(),
@@ -737,19 +559,19 @@ void MainWindow::updatePlots(bool rescaleAxes)
     return;
   }
 
-  MTStationData& data = mtSurvey->get_station_data(item->text(0).toStdString());
+  MTStationData& data = session.survey->get_station_data(item->text(0).toStdString());
   for(auto &ph: plotHandlers) {
     ph->clear_predicted_data();
     ph->set_observed_data(data, rescaleAxes);
   }
-  ui->label->setText(tr("Stations (%1):").arg(mtSurvey->n_stations()));
+  ui->label->setText(tr("Stations (%1):").arg(session.survey->n_stations()));
 
   // Display calculated responses if any were loaded
   QListWidgetItem* resp_item = ui->responsesList->currentItem();
   if(resp_item != nullptr)
   {
-    auto it = mtResponses.find(resp_item->toolTip().toStdString());
-    if(it != mtResponses.end())
+    auto it = session.responses.find(resp_item->toolTip().toStdString());
+    if(it != session.responses.end())
     {
       MTSurveyData &survey = it->second;
       if(survey.is_station_present(item->text(0).toStdString()))
@@ -785,8 +607,7 @@ void MainWindow::stationSelected(const QCPDataSelection &selection)
 {
   if(selection.isEmpty()) return;
   const auto name = QString::fromStdString(mapHandler->station_name(selection.dataRange().begin()));
-  const auto items = ui->stationList->findItems(name, Qt::MatchExactly);
-  if(!items.isEmpty()) ui->stationList->setCurrentItem(items.front());
+  navigator->select(name);
 }
 
 void MainWindow::maskDataType(bool on)
@@ -796,8 +617,8 @@ void MainWindow::maskDataType(bool on)
   const RealDataType type = static_cast<RealDataType>(action->data().toInt());
 
   for(auto target: MTStationData::mask_edit_types(type, linkTensorMasksAction->isChecked()))
-    mtSurvey->get_station_data(station_name).mask_type(target, on);
-  history->record(tr("Edit component masks"));
+    session.survey->get_station_data(station_name).mask_type(target, on);
+  session.history.recordMasks(tr("Edit component masks"), {station_name});
 
   updatePlots();
   refreshAnalysisWindows();
@@ -806,28 +627,17 @@ void MainWindow::maskDataType(bool on)
 void MainWindow::deleteStations()
 {
   const auto selected = ui->stationList->selectedItems();
-  if(selected.isEmpty() || !mtSurvey) return;
-  for(const auto *item : selected)
-    mtSurvey->remove_station(item->text(0).toStdString());
-  history->record(tr("Delete %n station(s)", nullptr, selected.size()));
+  if(selected.isEmpty() || !session.survey) return;
+  SurveyHistory::Names removed;
+  for(const auto *item : selected) removed.insert(item->text(0).toStdString());
+  for(const auto &name : removed) session.survey->remove_station(name);
+  session.history.recordStations(tr("Delete %n station(s)", nullptr, selected.size()), removed);
   restoreSurveyView();
 }
 
 void MainWindow::restoreSurveyView()
 {
-  const auto *item = ui->stationList->currentItem();
-  const QString selected = item ? item->text(0) : QString();
-  std::set<QString> selection;
-  for(const auto *entry : ui->stationList->selectedItems()) selection.insert(entry->text(0));
-  {
-    const QSignalBlocker blocker(ui->stationList);
-    createStationsList();
-    const auto matches = ui->stationList->findItems(selected, Qt::MatchExactly);
-    if(!matches.isEmpty()) ui->stationList->setCurrentItem(matches.front(), 0, QItemSelectionModel::NoUpdate);
-    else if(ui->stationList->topLevelItemCount()) ui->stationList->setCurrentItem(ui->stationList->topLevelItem(0), 0, QItemSelectionModel::NoUpdate);
-    for(int i = 0; i < ui->stationList->topLevelItemCount(); ++i)
-      ui->stationList->topLevelItem(i)->setSelected(selection.count(ui->stationList->topLevelItem(i)->text(0)) || (selected.isEmpty() && selection.empty() && i == 0));
-  }
+  navigator->rebuild(*session.survey, true);
   updateMap(); updatePlots(false); refreshAnalysisWindows();
 }
 
@@ -835,7 +645,7 @@ void MainWindow::renameStation()
 {
   QTreeWidgetItem* item = ui->stationList->currentItem();
 
-  if(!item || !mtSurvey) return;
+  if(!item || !session.survey) return;
   bool ok;
   QString newName = QInputDialog::getText(this, tr("Name"),
                                           tr("New name:"), QLineEdit::Normal,
@@ -843,9 +653,10 @@ void MainWindow::renameStation()
   if (ok && !newName.isEmpty())
   {
     try {
-      mtSurvey->rename_station(item->text(0).toStdString(), newName.toStdString());
+      const auto oldName = item->text(0).toStdString();
+      session.survey->rename_station(oldName, newName.toStdString());
       { const QSignalBlocker block(ui->stationList); item->setText(0, newName); }
-      history->record(tr("Rename station"));
+      session.history.recordRename(tr("Rename station"), oldName, newName.toStdString());
       updateMap();
       updatePlots(false);
       refreshAnalysisWindows();
@@ -857,25 +668,61 @@ void MainWindow::renameStation()
 
 void MainWindow::on_actionSave_project_triggered()
 {
-  QString path = projectFile;
+  saveProject();
+}
+
+bool MainWindow::saveProject()
+{
+  if(!session.survey) return false;
+  QString path = session.path;
   if(path.isEmpty()) {
-    path = QFileDialog::getSaveFileName(this, tr("Save project data"), lastDirectory, tr("Project file (*.mtd)"));
-    if(path.isEmpty()) return;
-    if(!path.endsWith(".mtd", Qt::CaseInsensitive)) path += ".mtd";
+    QFileDialog chooser(this, tr("Save project"), lastDirectory, tr("Project file (*.mtd)"));
+    chooser.setAcceptMode(QFileDialog::AcceptSave);
+    chooser.setDefaultSuffix("mtd");
+    if(chooser.exec() != QDialog::Accepted || chooser.selectedFiles().isEmpty()) return false;
+    path = chooser.selectedFiles().first();
+    // Qt has only confirmed replacement of the exact selected path.
+    if(!path.endsWith(".mtd", Qt::CaseInsensitive)) {
+      path += ".mtd";
+      if(QFileInfo::exists(path) && QMessageBox::question(this, tr("Save project"),
+          tr("Replace the existing project %1?").arg(path), QMessageBox::Yes | QMessageBox::No,
+          QMessageBox::No) != QMessageBox::Yes) return false;
+    }
   }
   try {
-    ProjectFile::save(path, mtSurvey, mtResponses, currentPlotOptions(), saveWorkspace());
-    projectFile = path;
+    session.save(path, currentPlotOptions(), workspace->saveWorkspace());
     rememberDirectory(path);
+    return true;
   } catch(const std::exception &error) {
     QMessageBox::critical(this, tr("Save project"), QString::fromUtf8(error.what()));
+    return false;
   }
+}
+
+bool MainWindow::confirmReplacement()
+{
+  if(!session.survey || !session.modified(currentPlotOptions(), workspace->saveWorkspace())) return true;
+  QMessageBox prompt(QMessageBox::Question, tr("Unsaved changes"),
+    tr("Save changes to %1?").arg(session.path.isEmpty() ? windowTitle() : QFileInfo(session.path).fileName()),
+    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+  prompt.setTextFormat(Qt::PlainText);
+  prompt.setObjectName("unsavedProject");
+  prompt.setDefaultButton(QMessageBox::Save);
+  prompt.setEscapeButton(QMessageBox::Cancel);
+  const auto answer = prompt.exec();
+  return answer == QMessageBox::Discard || (answer == QMessageBox::Save && saveProject());
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+  if(confirmReplacement()) QMainWindow::closeEvent(event);
+  else event->ignore();
 }
 
 void MainWindow::on_actionLoad_project_triggered()
 {
   const auto path = QFileDialog::getOpenFileName(this, tr("Open project file"), lastDirectory, tr("Project file (*.mtd)"));
-  if(path.isEmpty()) return;
+  if(path.isEmpty() || !confirmReplacement()) return;
 
   ProjectFile::Contents loaded;
   try {
@@ -884,23 +731,20 @@ void MainWindow::on_actionLoad_project_triggered()
     QMessageBox::critical(this, tr("Load project"), tr("Failed to load project file.\n%1").arg(QString::fromUtf8(error.what())));
     return;
   }
-  clearWorkspace();
+  workspace->clearWorkspace();
   {
     const QSignalBlocker stations(ui->stationList), coordinates(mapCoordinateSwitch);
     ui->stationList->clear();
     mapCoordinateSwitch->setCurrentIndex(0);
-    workspaces->setTabText(0, tr("TF view"));
   }
-  mtSurvey = std::move(loaded.survey);
-  mtResponses = std::move(loaded.responses);
+  session.replace(path, loaded);
   applyPlotOptions(loaded.plots);
-  projectFile = path;
   rememberDirectory(path);
-  setWindowTitle(tr("MT Survey [%1]").arg(QString::fromStdString(mtSurvey->get_survey_name())));
-  history->reset(mtSurvey);
+  setWindowTitle(tr("MT Survey [%1]").arg(QString::fromStdString(session.survey->get_survey_name())));
   createResponsesList();
   restoreSurveyView();
-  restoreWorkspace(loaded.workspace);
+  workspace->restoreWorkspace(loaded.workspace);
+  session.rememberSavedView(currentPlotOptions(), workspace->saveWorkspace());
 }
 
 void MainWindow::on_stationList_currentItemChanged(QTreeWidgetItem *, QTreeWidgetItem *)
@@ -910,29 +754,29 @@ void MainWindow::on_stationList_currentItemChanged(QTreeWidgetItem *, QTreeWidge
 
 void MainWindow::on_stationList_itemChanged(QTreeWidgetItem *item, int column)
 {
-  if(column != 0 || !mtSurvey) return;
+  if(column != 0 || !session.survey) return;
   const QSignalBlocker blocker(ui->stationList);
   const auto state = item->checkState(0);
   auto selection = ui->stationList->selectedItems();
   if(!item->isSelected()) selection.append(item);
   for(auto *station : selection) {
     station->setCheckState(0, state);
-    mtSurvey->set_active_flag(station->text(0).toStdString(), state == Qt::Checked);
+    session.survey->set_active_flag(station->text(0).toStdString(), state == Qt::Checked);
   }
 
-  history->record(tr("Enable / disable stations"));
+  session.history.recordActivity(tr("Enable / disable stations"));
   updatePlots();
   refreshAnalysisWindows();
 }
 
 void MainWindow::on_actionDecimate_triggered()
 {
-  if(mtSurvey == nullptr)
+  if(session.survey == nullptr)
     return;
 
-  mtSurvey->decimate();
-  updateStationDetails();
-  history->record(tr("Decimate periods"));
+  session.survey->decimate();
+  navigator->updatePeriods(*session.survey);
+  session.history.recordDecimation(tr("Decimate periods"));
   updatePlots();
   refreshAnalysisWindows();
 }
@@ -940,22 +784,22 @@ void MainWindow::on_actionDecimate_triggered()
 void MainWindow::on_stationList_itemSelectionChanged()
 {
   updateActionAvailability();
-  if(!mtSurvey) return;
+  if(!session.survey) return;
   std::vector<std::array<double, 3>> geographic;
 
   auto selection = ui->stationList->selectedItems();
   for(auto sitem: selection)
-    geographic.push_back(mtSurvey->get_station_data(sitem->text(0).toStdString()).position());
+    geographic.push_back(session.survey->get_station_data(sitem->text(0).toStdString()).position());
 
   mapHandler->set_selected_points(mapCoordinates.transform(geographic, SurveyCoordinates::InvalidPosition::MarkMissing));
 }
 
 void MainWindow::on_actionExport_in_GoFEM_triggered()
 {
-  if(mtSurvey == nullptr)
+  if(session.survey == nullptr)
     return;
 
-  ExportGOFEMDialog dialog(*mtSurvey,this);
+  ExportGOFEMDialog dialog(*session.survey,this);
   if(dialog.exec()!=QDialog::Accepted) return;
   try {
     const auto path=saveSurveyExport(this,dialog.exportPreview().result(),SurveyExport::Format::GoFEM,lastDirectory);
@@ -965,18 +809,18 @@ void MainWindow::on_actionExport_in_GoFEM_triggered()
 
 void MainWindow::on_actionExport_native_MT_triggered()
 {
-  if(mtSurvey == nullptr) return;
-  ExportNativeMTDialog dialog(*mtSurvey, lastDirectory, this);
+  if(session.survey == nullptr) return;
+  ExportNativeMTDialog dialog(*session.survey, lastDirectory, this);
   if(dialog.exec() == QDialog::Accepted) rememberDirectory(dialog.exportedFile());
 }
 
 void MainWindow::on_actionConvert_UTM_triggered()
 {
-  if(mtSurvey == nullptr) return;
+  if(session.survey == nullptr) return;
   try {
-    SurveyCoordinatesDialog dialog(*mtSurvey, this);
+    SurveyCoordinatesDialog dialog(*session.survey, this);
     if(dialog.exec() == QDialog::Accepted) {
-      history->record(tr("UTM projection"));
+      session.history.recordCoordinates(tr("UTM projection"));
       const QSignalBlocker blocker(mapCoordinateSwitch);
       mapCoordinateSwitch->setCurrentIndex(1);
       updateMap();
@@ -989,7 +833,7 @@ void MainWindow::on_actionConvert_UTM_triggered()
 
 void MainWindow::on_actionGeographic_coordinates_triggered()
 {
-  if(mtSurvey == nullptr) return;
+  if(session.survey == nullptr) return;
   mapCoordinateSwitch->setCurrentIndex(0);
 }
 
@@ -999,9 +843,9 @@ void MainWindow::on_actionSet_error_floor_triggered()
   double error_floor = QInputDialog::getDouble(this, "Specify error floor",
                                                "Error floor (in %):",
                                                5, 0, 100, 2, &ok);
-  if(!ok || !mtSurvey) return;
-  mtSurvey->set_error_floor(error_floor / 100.);
-  history->record(tr("Error floor"));
+  if(!ok || !session.survey) return;
+  session.survey->set_error_floor(error_floor / 100.);
+  session.history.recordErrorFloor(tr("Error floor"));
 
   updatePlots();
   refreshAnalysisWindows();
@@ -1040,7 +884,7 @@ void MainWindow::on_stationList_customContextMenuRequested(const QPoint &pos)
   pointedItem = ui->stationList->itemAt(pos);
   if(pointedItem)
   {
-    std::set<RealDataType> types = mtSurvey->get_active_types(pointedItem->text(0).toStdString());
+    std::set<RealDataType> types = session.survey->get_active_types(pointedItem->text(0).toStdString());
 
     for(auto action: listContextActions)
     {
@@ -1115,7 +959,7 @@ void MainWindow::on_actionSave_as_PDF_triggered()
 
 void MainWindow::on_actionPlot_axis_ranges_triggered()
 {
-  if(workspaces) workspaces->setCurrentIndex(0);
+  workspace->showTF();
   if(ribbon) ribbon->showPage("TF appearance");
   if(viewControls) viewControls->refreshRange();
 }
@@ -1148,7 +992,7 @@ void MainWindow::loadResponseFiles(const QStringList &files, MTResponseData::For
       try {
         MTSurveyData responses;
         responses.load_responses(path.toStdString(), format);
-        mtResponses[path.toStdString()] = std::move(responses);
+        session.addResponse(path.toStdString(), std::move(responses));
 
         QListWidgetItem *item = nullptr;
         for(int i = 0; i < ui->responsesList->count(); ++i)
@@ -1172,18 +1016,12 @@ void MainWindow::loadResponseFiles(const QStringList &files, MTResponseData::For
   refreshAnalysisWindows();
 }
 
-void MainWindow::on_actionFit_statistics_triggered() { openWorkspace("fit"); }
+void MainWindow::on_actionFit_statistics_triggered() { workspace->openWorkspace("fit"); }
 
 void MainWindow::refreshAnalysisWindows()
 {
   updateActionAvailability();
-  if(!workspaces) return;
-  for(int i = 1; i < workspaces->count(); ++i)
-    if(auto *view = dynamic_cast<WorkspaceView *>(workspaces->widget(i))) view->markSurveyDirty();
-  if(auto *view = activeAnalysis()) {
-    view->refreshSurvey(mtSurvey, mtResponses);
-    if(view->centralMap()) syncCentralMap(true);
-  }
+  if(workspace) workspace->refresh();
 }
 
 void MainWindow::openSurveyCopy(std::shared_ptr<MTSurveyData> data)
@@ -1191,26 +1029,26 @@ void MainWindow::openSurveyCopy(std::shared_ptr<MTSurveyData> data)
   auto *window = new MainWindow;
   window->setAttribute(Qt::WA_DeleteOnClose);
   window->setObjectName("resampledSurveyWindow");
-  window->mtSurvey = std::move(data);
-  window->history->reset(window->mtSurvey);
-  window->mtResponses = mtResponses;
+  window->session.survey = std::move(data);
+  window->session.history.reset(window->session.survey);
+  window->session.responses = session.responses;
   window->lastDirectory = lastDirectory;
-  window->projectFile.clear();
+  window->session.path.clear();
   window->applyPlotOptions(currentPlotOptions());
-  window->createStationsList(); window->createResponsesList(); window->updateMap();
+  window->navigator->rebuild(*window->session.survey, false); window->createResponsesList(); window->updateMap();
   if(window->ui->stationList->topLevelItemCount()) window->ui->stationList->setCurrentItem(window->ui->stationList->topLevelItem(0));
-  const auto name = QString::fromStdString(window->mtSurvey->get_survey_name()).trimmed();
+  const auto name = QString::fromStdString(window->session.survey->get_survey_name()).trimmed();
   window->setWindowTitle(tr("EDITools — %1").arg(name.isEmpty() ? tr("Survey copy") : name));
   window->show();
 }
 
-void MainWindow::on_actionPeriod_maps_triggered() { openWorkspace("map"); }
+void MainWindow::on_actionPeriod_maps_triggered() { workspace->openWorkspace("map"); }
 
 void MainWindow::createResponsesList()
 {
   const QSignalBlocker blocker(ui->responsesList);
   ui->responsesList->clear();
-  for(const auto &response: mtResponses) {
+  for(const auto &response: session.responses) {
     const QString path = QString::fromStdString(response.first);
     auto *item = new QListWidgetItem(FileLabels::fileName(path), ui->responsesList);
     item->setToolTip(path);

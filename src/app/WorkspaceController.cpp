@@ -1,3 +1,4 @@
+#include "app/WorkspaceController.h"
 #include "ui/masking/AutoMaskDialog.h"
 #include "ui/masking/AutoMaskWorkflow.h"
 #include "ui/analysis/FitStatisticsWindow.h"
@@ -5,13 +6,14 @@
 #include "ui/analysis/PeriodLayoutWindow.h"
 #include "ui/analysis/PeriodMapWindow.h"
 #include "ui/analysis/PolarityWindow.h"
-#include "ui/analysis/ProfileWindow.h"
+#include "ui/analysis/profile/ProfileWindow.h"
 #include "ui/analysis/StationComparisonWindow.h"
 #include "ui/maps/MapBackground.h"
 #include "ui/workspace/SurveyHistory.h"
 #include "ui/workspace/WorkspaceTabs.h"
 #include "ui/workspace/WorkspaceView.h"
 #include "app/MainWindow.h"
+#include "app/StationNavigator.h"
 #include "ui_MainWindow.h"
 #include <QAbstractButton>
 #include <QFileDialog>
@@ -35,7 +37,7 @@ const WorkspaceKind kinds[]{
     {"automask", QT_TR_NOOP("Auto-mask review")}};
 } // namespace
 
-void MainWindow::setupWorkspace() {
+WorkspaceController::WorkspaceController(MainWindow &window) : host(window), ui(window.ui) {
   sharedMapHost = new QStackedWidget;
   sharedMapHost->setObjectName("sharedMapHost");
   sharedMapHost->setSizePolicy(ui->mapPlot->sizePolicy());
@@ -44,23 +46,23 @@ void MainWindow::setupWorkspace() {
   sharedMapHost->addWidget(ui->mapPlot);
   ui->splitter_3->setStretchFactor(mapIndex, 3);
   workspaces = new WorkspaceTabs;
-  ui->splitter_5->replaceWidget(ui->splitter_5->indexOf(tfView), workspaces);
+  ui->splitter_5->replaceWidget(ui->splitter_5->indexOf(host.tfView), workspaces);
   ui->splitter_5->setStretchFactor(0, 0);
   ui->splitter_5->setStretchFactor(1, 1);
   ui->splitter_5->setCollapsible(0, false);
-  workspaces->addView(tfView, "tf", tr("TF view"), "tf");
+  workspaces->addView(host.tfView, "tf", tr("TF view"), "tf");
   connect(workspaces, &QTabWidget::currentChanged, this, [this] { activateWorkspace(); });
   connect(workspaces, &WorkspaceTabs::closing, this, [this](QWidget *view) {
     if (auto *analysis = dynamic_cast<WorkspaceView *>(view))
-      analysis->setSharedMapActive(false, mapCoordinates);
+      analysis->setSharedMapActive(false, host.mapCoordinates);
     if (!restoringWorkspace) {
       closedViews.append(workspaceSnapshot(view));
-      findChild<QAction *>("actionReopen_view")->setEnabled(true);
+      host.findChild<QAction *>("actionReopen_view")->setEnabled(true);
       if (closedViews.size() > 20)
         closedViews.removeFirst();
     }
-    if (ribbon)
-      ribbon->releaseContext(workspaces->id(view));
+    if (host.ribbon)
+      host.ribbon->releaseContext(workspaces->id(view));
   });
   connect(workspaces, &WorkspaceTabs::titleChanged, this,
           [](QWidget *view, const QString &title) { view->setProperty("viewTitle", title); });
@@ -76,7 +78,7 @@ void MainWindow::setupWorkspace() {
     const auto saved = closedViews.takeLast();
     openWorkspace(saved["type"].toString(), true, saved);
   });
-  auto *menu = menuBar()->addMenu(tr("Views"));
+  auto *menu = host.menuBar()->addMenu(tr("Views"));
   auto *newView = menu->addAction(tr("New view"));
   newView->setObjectName("actionNew_view");
   auto *choices = new QMenu(menu);
@@ -111,81 +113,81 @@ void MainWindow::setupWorkspace() {
   }
 }
 
-WorkspaceView *MainWindow::createWorkspaceView(const QString &type) {
+WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
   const auto changed = [this] {
-    updatePlots(false);
-    refreshAnalysisWindows();
+    host.updatePlots(false);
+    host.refreshAnalysisWindows();
   };
-  const auto copy = [this](std::shared_ptr<MTSurveyData> data) { openSurveyCopy(std::move(data)); };
+  const auto copy = [this](std::shared_ptr<MTSurveyData> data) { host.openSurveyCopy(std::move(data)); };
   if (type == "profile") {
-    auto *view = new ProfileWindow(this, copy, ui->mapPlot);
-    view->setMapLayers(mapBackground->layers());
+    auto *view = new ProfileWindow(&host, copy, ui->mapPlot);
+    view->setMapLayers(host.mapBackground->layers());
     return view;
   }
   if (type == "map") {
     auto *view = new PeriodMapWindow(
-        this,
+        &host,
         [this, changed] {
-          history->record(tr("Map masks"));
+          host.session.history.recordMasks(tr("Map masks"));
           changed();
         },
         true);
     auto settings = view->displaySettings();
-    settings.mapLayers = mapBackground->layers();
-    settings.names = mapStationNames->isChecked();
+    settings.mapLayers = host.mapBackground->layers();
+    settings.names = host.mapStationNames->isChecked();
     view->setDisplaySettings(settings);
-    view->setLinkTensorMasks(linkTensorMasksAction->isChecked());
+    view->setLinkTensorMasks(host.linkTensorMasksAction->isChecked());
     return view;
   }
   if (type == "fit")
     return new FitStatisticsWindow(
-        this, [this] { refreshAnalysisWindows(); }, true);
+        &host, [this] { host.refreshAnalysisWindows(); }, true);
   if (type == "comparison") {
-    auto *view = new StationComparisonWindow(this, ui->mapPlot);
-    view->setData(mtSurvey, {currentStationName()});
+    auto *view = new StationComparisonWindow(&host, ui->mapPlot);
+    view->setData(host.session.survey, {host.navigator->current()});
     return view;
   }
   if (type == "validity") {
     auto *view = new ImpedanceValidityWindow(
-        this,
+        &host,
         [this](const ImpedanceAnalysis::RhoPlusOptions &options) {
-          rhoPlusOptions = options;
-          updatePlots(false);
+          host.rhoPlusOptions = options;
+          host.updatePlots(false);
         },
         changed);
-    view->setLinkTensorMasks(linkTensorMasksAction->isChecked());
-    view->setFitOptions(rhoPlusOptions);
-    view->setHistory(history.get());
-    view->setData(mtSurvey, currentStationName());
+    view->setLinkTensorMasks(host.linkTensorMasksAction->isChecked());
+    view->setFitOptions(host.rhoPlusOptions);
+    view->setHistory(&host.session.history);
+    view->setData(host.session.survey, host.navigator->current());
     return view;
   }
   if (type == "average")
-    return new SurveyAverageWindow(this);
+    return new SurveyAverageWindow(&host);
   if (type == "polarity") {
-    auto *view = new PolarityWindow(this, *history, changed);
-    view->setData(mtSurvey, currentStationName());
+    auto *view = new PolarityWindow(&host, host.session.history, changed);
+    view->setData(host.session.survey, host.navigator->current());
     return view;
   }
   if (type == "periods")
-    return new PeriodLayoutWindow(this, copy);
+    return new PeriodLayoutWindow(&host, copy);
   if (type == "automask") {
-    std::set<std::string> selection;
-    for (const auto *item : ui->stationList->selectedItems())
-      selection.insert(item->text(0).toStdString());
+    auto selection = host.navigator->selected();
     if (selection.empty() && ui->stationList->currentItem())
-      selection.insert(currentStationName().toStdString());
-    return new AutoMaskReview(this, mtSurvey, selection, linkTensorMasksAction->isChecked(),
-                              autoMaskWorkflow->currentOptions(), autoMaskWorkflow->pairDiagonals(),
-                              [this, changed] {
-                                history->record(tr("Auto masking"));
-                                changed();
-                              });
+      selection.insert(host.navigator->current().toStdString());
+    return new AutoMaskReview(
+        &host, host.session.survey, selection, host.linkTensorMasksAction->isChecked(),
+        host.autoMaskWorkflow->currentOptions(), host.autoMaskWorkflow->pairDiagonals(),
+        [this, changed] {
+          host.session.history.recordMasks(tr("Auto masking"));
+          changed();
+        },
+        &host.session.history);
   }
   return nullptr;
 }
 
-QWidget *MainWindow::openWorkspace(const QString &type, bool create, const QJsonObject &saved) {
-  if (!workspaces || !mtSurvey ||
+QWidget *WorkspaceController::openWorkspace(const QString &type, bool create, const QJsonObject &saved) {
+  if (!workspaces || !host.session.survey ||
       !std::any_of(std::begin(kinds), std::end(kinds),
                    [&](const WorkspaceKind &kind) { return type == kind.id; }))
     return nullptr;
@@ -206,7 +208,7 @@ QWidget *MainWindow::openWorkspace(const QString &type, bool create, const QJson
   });
   view->setEmbedded();
   view->markSurveyDirty();
-  view->refreshSurvey(mtSurvey, mtResponses);
+  view->refreshSurvey(host.session.survey, host.session.responses);
   QString title = saved["title"].toString();
   if (title.isEmpty()) {
     title = view->windowTitle();
@@ -227,129 +229,138 @@ QWidget *MainWindow::openWorkspace(const QString &type, bool create, const QJson
       updateWorkspaceActions();
   });
   connect(view, &WorkspaceView::stationActivated, this, [this, view](const QString &name) {
-    if (view != activeAnalysis()) return;
-    const auto items = ui->stationList->findItems(name, Qt::MatchExactly);
-    if (!items.isEmpty()) {
-      ui->stationList->setCurrentItem(items.front(), 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-      ui->stationList->scrollToItem(items.front());
-    }
+    if (view != activeAnalysis())
+      return;
+    host.navigator->select(name);
   });
   workspaces->addView(view, type, title, saved["id"].toString());
-  if (ribbon && !restoringWorkspace)
-    ribbon->setContext(workspaces->id(view), view->toolPages(), true);
+  if (host.ribbon && !restoringWorkspace)
+    host.ribbon->setContext(workspaces->id(view), view->toolPages(), true);
   return view;
 }
 
-QString MainWindow::currentStationName() const {
-  const auto *item = ui->stationList->currentItem();
-  return item ? item->text(0) : QString();
-}
-
-WorkspaceView *MainWindow::activeAnalysis() const {
+WorkspaceView *WorkspaceController::activeAnalysis() const {
   return workspaces ? dynamic_cast<WorkspaceView *>(workspaces->currentWidget()) : nullptr;
 }
 
-void MainWindow::activateWorkspace() {
-  if (!ribbon || !workspaces->currentWidget())
+void WorkspaceController::activateWorkspace() {
+  if (!host.ribbon || !workspaces->currentWidget())
     return;
   auto *view = workspaces->currentWidget();
   auto *analysis = activeAnalysis();
-  if (analysis) analysis->refreshSurvey(mtSurvey, mtResponses);
+  if (analysis)
+    analysis->refreshSurvey(host.session.survey, host.session.responses);
   // Release the previous overlay before the next view captures map interactions.
   for (int i = 0; i < workspaces->count(); ++i)
     if (auto *analysis = dynamic_cast<WorkspaceView *>(workspaces->widget(i)))
       if (analysis != view)
-        analysis->setSharedMapActive(false, mapCoordinates);
+        analysis->setSharedMapActive(false, host.mapCoordinates);
   if (analysis) {
-    analysis->setSharedMapActive(true, mapCoordinates);
-    analysis->selectStation(currentStationName());
+    analysis->setSharedMapActive(true, host.mapCoordinates);
+    analysis->selectStation(host.navigator->current());
   }
   syncCentralMap();
-  ribbon->setContext(workspaces->id(view), analysis ? analysis->toolPages() : tfTools);
+  host.ribbon->setContext(workspaces->id(view), analysis ? analysis->toolPages() : host.tfTools);
   updateWorkspaceActions();
 }
 
-void MainWindow::updateWorkspaceActions() {
+void WorkspaceController::updateWorkspaceActions() {
   auto *analysis = activeAnalysis();
   for (const auto &name : {"actionClose_view", "actionDuplicate_view"})
-    findChild<QAction *>(name)->setEnabled(analysis);
-  findChild<QAction *>("actionReopen_view")->setEnabled(!closedViews.isEmpty());
+    host.findChild<QAction *>(name)->setEnabled(analysis);
+  host.findChild<QAction *>("actionReopen_view")->setEnabled(!closedViews.isEmpty());
   for (const auto &format : {QString("pdf"), QString("csv")}) {
     auto *button = analysis ? analysis->exportButton(format) : nullptr;
-    findChild<QAction *>("actionView_" + format)->setEnabled(button && button->isEnabled());
+    host.findChild<QAction *>("actionView_" + format)->setEnabled(button && button->isEnabled());
   }
 }
 
-void MainWindow::syncCentralMap(bool refreshCoordinates) {
+void WorkspaceController::syncCentralMap(bool refreshCoordinates) {
   if (!sharedMapHost || !workspaces)
     return;
   auto *view = activeAnalysis();
   auto *map = view ? view->centralMap() : nullptr;
   auto *target = map ? map : ui->mapPlot;
-  if (!refreshCoordinates && target == sharedMapHost->currentWidget()) return;
+  if (!refreshCoordinates && target == sharedMapHost->currentWidget())
+    return;
   sharedMapHost->setCurrentWidget(target);
-  if (auto *controls = findChild<QWidget *>("surveyMapControls"))
+  if (auto *controls = host.findChild<QWidget *>("surveyMapControls"))
     controls->setVisible(!map);
-  if (!mtSurvey) return;
+  if (!host.session.survey)
+    return;
   if (map) {
     const auto coordinates = view->centralMapCoordinates();
-    updateStationCoordinates(coordinates, coordinates.transform(mtSurvey->geographic_locations(),
-                                                               SurveyCoordinates::InvalidPosition::MarkMissing));
+    host.navigator->updateCoordinates(*host.session.survey, coordinates,
+                                      coordinates.transform(host.session.survey->geographic_locations(),
+                                                            SurveyCoordinates::InvalidPosition::MarkMissing));
   } else {
-    updateStationCoordinates(mapCoordinates, mapHandler->locations());
+    host.navigator->updateCoordinates(*host.session.survey, host.mapCoordinates,
+                                      host.mapHandler->locations());
   }
 }
 
-QJsonObject MainWindow::workspaceSnapshot(QWidget *view) const {
+QJsonObject WorkspaceController::workspaceSnapshot(QWidget *view) const {
   QJsonObject state;
   if (auto *analysis = dynamic_cast<WorkspaceView *>(view))
     state = analysis->saveViewState();
   else
-    state = {{"station", currentStationName()},
+    state = {{"station", host.navigator->current()},
              {"response",
               ui->responsesList->currentItem() ? ui->responsesList->currentItem()->toolTip() : QString()},
-             {"autoMask", autoMaskWorkflow->settingsView()->saveViewState()},
-             {"coordinates", mapCoordinateSwitch->currentIndex()},
+             {"autoMask", host.autoMaskWorkflow->settingsView()->saveViewState()},
+             {"pairDiagonals", host.autoMaskWorkflow->pairDiagonals()},
+             {"mapLayers", host.mapBackground->layers() & ~MapBackground::OpenStreetMap},
+             {"coordinates", host.mapCoordinateSwitch->currentIndex()},
              {"responses", ui->responsesToggle->isChecked()},
-             {"navigator", findChild<QAction *>("actionStation_navigator")->isChecked()},
+             {"navigator", host.findChild<QAction *>("actionStation_navigator")->isChecked()},
              {"splitter", QString::fromLatin1(ui->splitter_5->saveState().toBase64())},
-             {"plots", WorkspaceView::savePlotRanges(tfView)}};
+             {"plots", WorkspaceView::savePlotRanges(host.tfView)}};
   return {{"id", workspaces->id(view)},
           {"type", workspaces->type(view)},
           {"title", workspaces->tabText(workspaces->indexOf(view))},
           {"state", state}};
 }
-QJsonObject MainWindow::saveWorkspace() const {
+QJsonObject WorkspaceController::saveWorkspace() const {
   QJsonArray views;
   for (int i = 0; i < workspaces->count(); ++i)
     views.append(workspaceSnapshot(workspaces->widget(i)));
   return {{"schema", 1}, {"views", views}, {"active", workspaces->id(workspaces->currentWidget())}};
 }
-void MainWindow::clearWorkspace() {
+void WorkspaceController::clearWorkspace() {
   restoringWorkspace = true;
   workspaces->clearViews();
+  workspaces->setTabText(0, tr("TF view"));
+  // A file must never turn on online tiles for its station locations.
+  for (auto *action : host.findChild<QAction *>("actionMap_layers")->menu()->actions())
+    if (action->data().toInt() == MapBackground::OpenStreetMap)
+      action->setChecked(false);
   closedViews.clear();
   restoringWorkspace = false;
 }
-void MainWindow::restoreWorkspace(const QJsonObject &state) {
+void WorkspaceController::restoreWorkspace(const QJsonObject &state) {
   restoringWorkspace = true;
   for (const auto &entry : state["views"].toArray()) {
     const auto saved = entry.toObject();
     if (saved["type"].toString() == "tf") {
       const auto settings = saved["state"].toObject();
-      autoMaskWorkflow->settingsView()->restoreViewState(settings["autoMask"].toObject());
+      host.findChild<QAction *>("actionAuto_mask_pair")->setChecked(settings["pairDiagonals"].toBool(true));
+      host.autoMaskWorkflow->settingsView()->restoreViewState(settings["autoMask"].toObject());
       workspaces->setTabText(0, saved["title"].toString(tr("TF view")));
-      findChild<QAction *>("actionStation_navigator")->setChecked(settings["navigator"].toBool(true));
-      mapCoordinateSwitch->setCurrentIndex(settings["coordinates"].toInt());
-      const auto stations = ui->stationList->findItems(settings["station"].toString(), Qt::MatchExactly);
-      if (!stations.isEmpty())
-        ui->stationList->setCurrentItem(stations.front());
+      host.findChild<QAction *>("actionStation_navigator")->setChecked(settings["navigator"].toBool(true));
+      const auto layers = settings["mapLayers"].toInt(MapBackground::availableLayers());
+      for (auto *action : host.findChild<QAction *>("actionMap_layers")->menu()->actions()) {
+        const int bit = action->data().toInt();
+        if (action->isCheckable() && bit != MapBackground::OpenStreetMap)
+          action->setChecked(action->isEnabled() && (layers & bit));
+      }
+      host.mapCoordinateSwitch->setCurrentIndex(settings["coordinates"].toInt());
+      host.navigator->select(settings["station"].toString());
       for (int i = 0; i < ui->responsesList->count(); ++i)
         if (ui->responsesList->item(i)->toolTip() == settings["response"].toString())
           ui->responsesList->setCurrentRow(i);
       ui->responsesToggle->setChecked(settings["responses"].toBool());
       ui->splitter_5->restoreState(QByteArray::fromBase64(settings["splitter"].toString().toLatin1()));
-      WorkspaceView::restorePlotRanges(tfView, settings["plots"].toObject());
+      WorkspaceView::restorePlotRanges(host.tfView, settings["plots"].toObject());
     } else
       openWorkspace(saved["type"].toString(), true, saved);
   }
@@ -361,7 +372,7 @@ void MainWindow::restoreWorkspace(const QJsonObject &state) {
   activateWorkspace();
 }
 
-void MainWindow::exportWorkspace(const QString &format) {
+void WorkspaceController::exportWorkspace(const QString &format) {
   auto *view = workspaces->currentWidget();
   if (format != "png") {
     if (auto *analysis = dynamic_cast<WorkspaceView *>(view))
@@ -372,11 +383,11 @@ void MainWindow::exportWorkspace(const QString &format) {
   auto title = workspaces->tabText(workspaces->currentIndex());
   title.replace(QRegularExpression("[^\\w .-]"), "_");
   const auto path = QFileDialog::getSaveFileName(
-      this, tr("Export active view"), lastDirectory + "/" + title + ".png", tr("PNG image (*.png)"));
+      &host, tr("Export active view"), host.lastDirectory + "/" + title + ".png", tr("PNG image (*.png)"));
   if (path.isEmpty())
     return;
-  rememberDirectory(path);
-  auto image = (workspaces->type(view) == "tf" ? tfView : view)->grab();
+  host.rememberDirectory(path);
+  auto image = (workspaces->type(view) == "tf" ? host.tfView : view)->grab();
   if (workspaces->type(view) == "map")
     image = sharedMapHost->currentWidget()->grab();
   else if (workspaces->type(view) == "profile" || workspaces->type(view) == "comparison" ||
@@ -384,7 +395,7 @@ void MainWindow::exportWorkspace(const QString &format) {
     const auto map = sharedMapHost->currentWidget()->grab();
     QPixmap combined(map.width() + image.width(), std::max(map.height(), image.height()));
     combined.setDevicePixelRatio(image.devicePixelRatio());
-    combined.fill(palette().color(QPalette::Window));
+    combined.fill(host.palette().color(QPalette::Window));
     {
       QPainter painter(&combined);
       painter.drawPixmap(0, 0, map);
@@ -393,5 +404,34 @@ void MainWindow::exportWorkspace(const QString &format) {
     image = combined;
   }
   if (!image.save(path, "PNG"))
-    QMessageBox::warning(this, tr("Export"), tr("Could not save the image."));
+    QMessageBox::warning(&host, tr("Export"), tr("Could not save the image."));
+}
+
+void WorkspaceController::showTF() { workspaces->setCurrentIndex(0); }
+
+void WorkspaceController::setLinkTensorMasks(bool enabled) {
+  for (int i = 1; i < workspaces->count(); ++i) {
+    if (auto *view = dynamic_cast<PeriodMapWindow *>(workspaces->widget(i)))
+      view->setLinkTensorMasks(enabled);
+    if (auto *view = dynamic_cast<ImpedanceValidityWindow *>(workspaces->widget(i)))
+      view->setLinkTensorMasks(enabled);
+  }
+}
+
+PeriodMapWindow *WorkspaceController::reportMap() const {
+  auto *map = dynamic_cast<PeriodMapWindow *>(activeAnalysis());
+  for (int i = workspaces->count() - 1; !map && i > 0; --i)
+    map = dynamic_cast<PeriodMapWindow *>(workspaces->widget(i));
+  return map;
+}
+
+void WorkspaceController::refresh() {
+  for (int i = 1; i < workspaces->count(); ++i)
+    if (auto *view = dynamic_cast<WorkspaceView *>(workspaces->widget(i)))
+      view->markSurveyDirty();
+  if (auto *view = activeAnalysis()) {
+    view->refreshSurvey(host.session.survey, host.session.responses);
+    if (view->centralMap())
+      syncCentralMap(true);
+  }
 }

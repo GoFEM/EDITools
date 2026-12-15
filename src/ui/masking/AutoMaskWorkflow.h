@@ -1,5 +1,6 @@
 #pragma once
-#include "core/AutoMask.h"
+#include "ui/masking/AutoMaskJob.h"
+#include <QCache>
 #include <QObject>
 #include <memory>
 class QAction;
@@ -30,6 +31,8 @@ signals:
 private:
   void refresh();
   void analyseCurrent();
+  void present(const AutoMask::Result &result);
+  void optionsChanged();
   void updateActions();
   void syncOptions();
   void applyCurrent(bool next);
@@ -52,6 +55,8 @@ private:
   std::array<QAction *, 4> components;
   QLabel *status;
   QTimer *timer;
-  unsigned revision = 0;
+  AutoMaskJob job;
+  std::shared_ptr<const MTSurveyData> snapshot;
+  QCache<QString, AutoMask::Result> previews{8192};
   bool busy = false;
 };

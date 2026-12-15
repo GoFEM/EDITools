@@ -2,12 +2,12 @@
 #include "ui/masking/AutoMaskSettings.h"
 #include "ui/masking/GroupMaskPlots.h"
 #include "core/MTSurveyData.h"
-#include <QApplication>
+#include "ui/masking/AutoMaskJob.h"
+#include "ui/workspace/SurveyHistory.h"
 #include <QJsonArray>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QLabel>
@@ -34,7 +34,10 @@ std::string state(const MTSurveyData &survey) {
 }
 struct AutoMaskReview::Impl {
   AutoMaskReview *owner;
-  std::shared_ptr<MTSurveyData> survey, snapshot;
+  std::shared_ptr<MTSurveyData> survey;
+  std::shared_ptr<const MTSurveyData> snapshot;
+  SurveyHistory *history;
+  AutoMaskJob job;
   std::set<std::string> selected;
   std::function<void()> changed, plan, populate, invalidate, enableSettings;
   QSplitter *splitter;
@@ -48,10 +51,12 @@ struct AutoMaskReview::Impl {
   AutoMask::Result result; AutoMask::Options used;
   std::vector<bool> checked;
   GroupMaskEdits edits;
-  std::string analysedState;
+  bool current() const {
+    return snapshot && (history ? snapshot == history->snapshot() : state(*survey) == state(*snapshot));
+  }
   Impl(AutoMaskReview *view, std::shared_ptr<MTSurveyData> data, std::set<std::string> selection,
-       bool linkTensorMasks, const AutoMask::Options &initial, bool pairPreference, std::function<void()> callback)
-    : owner(view), survey(std::move(data)), selected(std::move(selection)), changed(std::move(callback)) {
+       bool linkTensorMasks, const AutoMask::Options &initial, bool pairPreference, std::function<void()> callback, SurveyHistory *history)
+    : owner(view), survey(std::move(data)), history(history), selected(std::move(selection)), changed(std::move(callback)) {
   auto *outer = new QVBoxLayout(owner);
   splitter = new QSplitter(owner); outer->addWidget(splitter, 1);
   auto *left = new QWidget(splitter); auto *layout = new QVBoxLayout(left); layout->setContentsMargins(0, 0, 0, 0);
@@ -59,26 +64,23 @@ struct AutoMaskReview::Impl {
   scope->addItems({QObject::tr("Selected sites (%1)").arg(selected.size()), QObject::tr("All enabled sites")});
   scope->setCurrentIndex(selected.empty() ? 1 : 0);
 
-  auto *actions = new QHBoxLayout;
-  analyse = new QPushButton(QObject::tr("Analyze"), left); analyse->setObjectName("autoMaskAnalyze"); actions->addWidget(analyse);
-  flaggedOnly = new QCheckBox(QObject::tr("Flagged only"), left); flaggedOnly->setObjectName("autoMaskFlaggedOnly"); flaggedOnly->setChecked(true); actions->addWidget(flaggedOnly);
-  exportAudit = new QPushButton(QObject::tr("CSV…"), left); exportAudit->setObjectName("autoMaskExport"); exportAudit->setEnabled(false); actions->addWidget(exportAudit);
+  analyse = new QPushButton(QObject::tr("Analyze"), left); analyse->setObjectName("autoMaskAnalyze");
+  flaggedOnly = new QCheckBox(QObject::tr("Flagged only"), left); flaggedOnly->setObjectName("autoMaskFlaggedOnly"); flaggedOnly->setChecked(true);
+  exportAudit = new QPushButton(QObject::tr("CSV…"), left); exportAudit->setObjectName("autoMaskExport"); exportAudit->setEnabled(false);
   table = new QTableWidget(left); table->setObjectName("autoMaskCandidates"); table->setColumnCount(5 + AutoMask::criterionCount);
   table->setHorizontalHeaderLabels({QObject::tr("Use"), QObject::tr("Station"), QObject::tr("Component"), QObject::tr("Period (s)"), "ρ+ σ", QObject::tr("Period σ"), QObject::tr("Spatial σ"), QObject::tr("Error / limit"), QObject::tr("Flags")});
   table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->verticalHeader()->hide(); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setStretchLastSection(true);
   table->setToolTip(QObject::tr("Check points to include them in the mask plan. Coloured scores triggered a criterion; hover for support and reasons. A dash means unavailable, not a passed test. Flagged only includes points with any flag, even below the minimum flag count.")); layout->addWidget(table, 1);
-  auto *links = new QHBoxLayout;
   paired = new QCheckBox(QObject::tr("Pair diagonals"), left); paired->setObjectName("autoMaskPair"); paired->setChecked(pairPreference);
-  paired->setToolTip(QObject::tr("Also mask Zxx for each checked Zxy point, and Zyy for Zyx. These are associated edits, not independent detections.")); links->addWidget(paired);
+  paired->setToolTip(QObject::tr("Also mask Zxx for each checked Zxy point, and Zyy for Zyx. These are associated edits, not independent detections."));
   linked = new QCheckBox(QObject::tr("Link Z / PT"), left); linked->setObjectName("autoMaskLink"); linked->setChecked(linkTensorMasks);
-  linked->setToolTip(QObject::tr("Also mask all four PT entries at each checked period. Does not recursively mask other Z components. Tipper candidates affect only their own component; this link applies only to impedance candidates.")); links->addWidget(linked);
+  linked->setToolTip(QObject::tr("Also mask all four PT entries at each checked period. Does not recursively mask other Z components. Tipper candidates affect only their own component; this link applies only to impedance candidates."));
   summary = new QLabel(QObject::tr("Analyze to preview candidates. No masks change until Apply."), left); summary->setWordWrap(true); summary->setObjectName("autoMaskSummary"); layout->addWidget(summary);
   plots = new GroupMaskPlots(splitter, *survey, {}); splitter->setStretchFactor(1, 1); splitter->setSizes({560, 850});
-  apply = new QPushButton(QObject::tr("Apply checked"), owner); apply->setObjectName("autoMaskApply"); apply->setEnabled(false); actions->addWidget(apply);
-  auto *scopeRow = new QHBoxLayout; scopeRow->addWidget(scope);
-  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Scope"), scopeRow);
-  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Review and apply"), actions);
-  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Associated edits"), links);
+  apply = new QPushButton(QObject::tr("Apply checked"), owner); apply->setObjectName("autoMaskApply"); apply->setEnabled(false);
+  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Scope"), {scope});
+  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Review and apply"), {analyse, flaggedOnly, exportAudit, apply});
+  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Associated edits"), {paired, linked});
   settings = new AutoMaskSettings(initial, *owner);
   plan = [this] {
     edits = snapshot ? AutoMask::maskPlan(*snapshot, result.points, checked, paired->isChecked(), linked->isChecked()) : AutoMask::Edits{};
@@ -109,12 +111,14 @@ struct AutoMaskReview::Impl {
   };
   invalidate = [this] {
     const QSignalBlocker block(table);
-    result = {}; checked.clear(); edits.clear(); analysedState.clear(); table->setRowCount(0);
-    plots->setEdits({}, false); apply->setEnabled(false); exportAudit->setEnabled(false);
+    job.cancel(); snapshot.reset();
+    result = {}; checked.clear(); edits.clear(); table->setRowCount(0);
+    plots->hide(); apply->setEnabled(false); exportAudit->setEnabled(false);
+    enableSettings();
     summary->setText(QObject::tr("Settings changed. Analyze to refresh candidates."));
   };
   enableSettings = [this] { const auto o = settings->options(); analyse->setEnabled(std::any_of(o.criteria.begin(), o.criteria.end(), [](bool v) { return v; })); };
-  QObject::connect(settings, &AutoMaskSettings::changed, owner, [this] { invalidate(); enableSettings(); });
+  QObject::connect(settings, &AutoMaskSettings::changed, owner, invalidate);
   enableSettings();
   QObject::connect(scope, QOverload<int>::of(&QComboBox::currentIndexChanged), owner, invalidate);
   for(auto *box : {paired, linked}) QObject::connect(box, &QCheckBox::toggled, owner, plan);
@@ -131,19 +135,31 @@ struct AutoMaskReview::Impl {
     if(unsigned(std::count(used.criteria.begin(), used.criteria.end(), true)) < used.minimumFlags) {
       summary->setText(QObject::tr("Enable enough criteria or lower Minimum flags explicitly.")); return;
     }
-    snapshot = std::make_shared<MTSurveyData>(*survey); analysedState = state(*snapshot);
-    QProgressDialog progress(QObject::tr("Analyzing stations…"), QObject::tr("Cancel"), 0, targets.size(), owner);
-    progress.setObjectName("autoMaskProgress"); progress.setWindowModality(Qt::ApplicationModal); progress.setMinimumDuration(0); progress.setAutoClose(false); progress.setAutoReset(false);
-    try {
-      result = AutoMask::analyse(*snapshot, targets, used, [&](unsigned done, unsigned total) {
-        progress.setMaximum(total); progress.setValue(done); QApplication::processEvents(); return !progress.wasCanceled();
-      });
-    } catch(const std::exception &e) { invalidate(); summary->setText(QString::fromUtf8(e.what())); return; }
-    progress.close();
-    if(result.cancelled) { invalidate(); summary->setText(QObject::tr("Analysis cancelled. No masks changed.")); return; }
-    for(const auto &point : result.points) checked.push_back(point.candidate);
-    auto *replacement = new GroupMaskPlots(nullptr, *snapshot, targets); splitter->replaceWidget(1, replacement); delete plots; plots = replacement;
-    populate(); plan(); exportAudit->setEnabled(!result.points.empty());
+    snapshot = this->history ? this->history->snapshot() : std::make_shared<MTSurveyData>(*survey);
+    if(!snapshot) return;
+    analyse->setEnabled(false);
+    summary->setText(QObject::tr("Analyzing stations…"));
+    auto *progress = new QProgressDialog(owner);
+    progress->setObjectName("autoMaskProgress");
+    progress->setLabelText(summary->text());
+    job.start(snapshot, targets, used, [this, targets](AutoMaskJob::Outcome outcome) {
+      enableSettings();
+      if(!outcome.error.isEmpty() || outcome.result.cancelled || !current()) {
+        invalidate();
+        summary->setText(!outcome.error.isEmpty() ? outcome.error : outcome.result.cancelled ?
+                         QObject::tr("Analysis cancelled. No masks changed.") :
+                         QObject::tr("Survey changed. Analyze again before applying."));
+        return;
+      }
+      result = std::move(outcome.result);
+      for(const auto &point : result.points) checked.push_back(point.candidate);
+      auto *replacement = new GroupMaskPlots(nullptr, *snapshot, targets);
+      splitter->replaceWidget(1, replacement);
+      delete plots;
+      plots = replacement;
+      plots->show();
+      populate(); plan(); exportAudit->setEnabled(!result.points.empty());
+    }, progress);
   });
   QObject::connect(exportAudit, &QPushButton::clicked, owner, [this] {
     const auto path = QFileDialog::getSaveFileName(owner, QObject::tr("Export auto-mask audit"), "auto-mask.csv", QObject::tr("CSV (*.csv)")); if(path.isEmpty()) return;
@@ -168,7 +184,7 @@ struct AutoMaskReview::Impl {
 
     QObject::connect(apply, &QPushButton::clicked, owner, [this] {
       if(edits.empty()) return;
-      if(state(*survey) != analysedState) { invalidate(); summary->setText(QObject::tr("Survey changed. Analyze again before applying.")); return; }
+      if(!current()) { invalidate(); summary->setText(QObject::tr("Survey changed. Analyze again before applying.")); return; }
       const auto pending = edits;
       AutoMask::apply(*survey, pending); invalidate();
       if(changed) changed();
@@ -180,8 +196,8 @@ struct AutoMaskReview::Impl {
   }
 };
 AutoMaskReview::AutoMaskReview(QWidget *parent, std::shared_ptr<MTSurveyData> survey, std::set<std::string> selected,
-                              bool link, const AutoMask::Options &options, bool paired, std::function<void()> changed)
-  : WorkspaceView(parent), impl(new Impl(this, std::move(survey), std::move(selected), link, options, paired, std::move(changed))) {
+                              bool link, const AutoMask::Options &options, bool paired, std::function<void()> changed, SurveyHistory *history)
+  : WorkspaceView(parent), impl(new Impl(this, std::move(survey), std::move(selected), link, options, paired, std::move(changed), history)) {
   setObjectName("autoMaskReview"); setWindowTitle(tr("Auto-mask review")); resize(1450, 850);
 }
 AutoMaskReview::~AutoMaskReview() = default;

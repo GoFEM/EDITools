@@ -9,7 +9,8 @@ class QCustomPlot;
 
 class ProfileWindow : public WorkspaceView {
 public:
-  explicit ProfileWindow(QWidget *parent, std::function<void(std::shared_ptr<MTSurveyData>)> extracted, QCustomPlot *sharedMap = nullptr);
+  explicit ProfileWindow(QWidget *parent, std::function<void(std::shared_ptr<MTSurveyData>)> extracted,
+                         QCustomPlot *sharedMap = nullptr);
   ~ProfileWindow();
   void setData(const std::shared_ptr<MTSurveyData> &survey,
                const std::map<std::string, MTSurveyData> &responses);
@@ -20,7 +21,9 @@ public:
   void restoreViewState(const QJsonObject &state) override;
 
 private:
-  void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &responses) override { setData(survey, responses); }
+  void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &responses) override {
+    setData(survey, responses);
+  }
   struct Impl;
   std::unique_ptr<Impl> impl;
 };

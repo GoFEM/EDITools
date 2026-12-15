@@ -63,25 +63,16 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   setWindowTitle(tr("Data fit statistics"));
   resize(1450, 940);
   auto *layout = new QVBoxLayout(this);
-  auto *controls = new QHBoxLayout;
   errorSource = new QComboBox(this);
   errorSource->setObjectName("fitErrorSource");
   errorSource->addItems({tr("Response"), tr("Observed")});
-  controls->addWidget(ToolTips::label(errorSource, tr("Errors:"), tr("nRMS = √mean(((predicted − observed) / error)²). Choose inversion/response errors or current observation errors, including error floors. Only matching, unmasked data are compared. N is matched / available response scalars; the dotted line marks nRMS = 1.")));
-  controls->addWidget(errorSource);
   auto *refreshButton = new QPushButton(tr("Refresh"), this);
-  controls->addWidget(refreshButton);
-
-  controls->addWidget(new QLabel(tr("Colors:"), this));
   curveColors = new QComboBox(this);
   curveColors->setObjectName("fitCurveColors");
   curveColors->addItem(tr("Distinct"));
   curveColors->addItems(PlotColorMaps::names());
-  controls->addWidget(curveColors);
-  controls->addStretch();
   auto *pdf = new QPushButton(tr("Save PDF…"), this);
   pdf->setObjectName("fitSavePdf");
-  controls->addWidget(pdf);
   auto *splitter = new QSplitter(this);
   layout->addWidget(splitter, 1);
   auto *left = new QWidget(splitter);
@@ -129,26 +120,19 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   tabs->addTab(stationTab, tr("Stations"));
   detailA = new QComboBox(this); detailA->setObjectName("fitDetailA");
   detailB = new QComboBox(this); detailB->setObjectName("fitDetailB");
-  auto *colorLayout = new QGridLayout;
   colorMap = new QComboBox(this);
   colorMap->setObjectName("fitColorMap");
   colorMap->addItems(PlotColorMaps::names());
-  colorLayout->addWidget(ToolTips::label(colorMap, tr("Colormap:"), tr("Choose two checked responses in Fit tools to compare. Both panels share color limits. Auto fits the checked responses; manual limits clip to the endpoint colors. Grey means no matching observations.")), 0, 0);
-  colorLayout->addWidget(colorMap, 0, 1);
   reverseColors = new QCheckBox(tr("Reverse"), this);
   reverseColors->setObjectName("fitReverseColors");
-  colorLayout->addWidget(reverseColors, 0, 2);
   stationNames = new QCheckBox(tr("Station names"), this);
   stationNames->setObjectName("fitStationNames");
   stationNames->setChecked(true);
-  colorLayout->addWidget(stationNames, 0, 3);
-  auto addLimits = [&](int row, const QString &title, const QString &prefix, ColorLimits &limits) {
-    colorLayout->addWidget(new QLabel(title, this), row, 0);
+  auto addLimits = [&](const QString &prefix, ColorLimits &limits) {
     limits.automatic = new QCheckBox(tr("Auto"), this);
     limits.automatic->setObjectName(prefix + "Auto");
     limits.automatic->setChecked(true);
     ToolTips::set(limits.automatic, tr("Fit both panels to the checked responses. Turn off to set shared color limits."));
-    colorLayout->addWidget(limits.automatic, row, 1);
     limits.minimum = new QDoubleSpinBox(this);
     limits.maximum = new QDoubleSpinBox(this);
     limits.minimum->setObjectName(prefix + "Min");
@@ -164,10 +148,6 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
     limits.minimum->setMaximum(1e12 - .001);
     limits.maximum->setMinimum(.001);
     limits.maximum->setValue(1.);
-    colorLayout->addWidget(new QLabel(tr("Min:"), this), row, 2);
-    colorLayout->addWidget(limits.minimum, row, 3);
-    colorLayout->addWidget(new QLabel(tr("Max:"), this), row, 4);
-    colorLayout->addWidget(limits.maximum, row, 5);
     const auto fields = limits;
     connect(limits.automatic, &QCheckBox::toggled, this, [this, fields](bool automatic) {
       fields.minimum->setEnabled(!automatic); fields.maximum->setEnabled(!automatic);
@@ -188,14 +168,14 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
       updateDetails();
     });
   };
-  addLimits(1, tr("Map nRMS:"), "fitMapRange", mapLimits);
-  addLimits(2, tr("Heatmap nRMS:"), "fitHeatRange", heatLimits);
+  addLimits("fitMapRange", mapLimits);
+  addLimits("fitHeatRange", heatLimits);
   mapA = makePlot("fitMapA", tr("Station nRMS"), "", "");
   mapB = makePlot("fitMapB", tr("Station nRMS"), "", "");
   backgroundA = new MapBackground(mapA); backgroundB = new MapBackground(mapB);
-  colorLayout->addWidget(MapBackground::button(this, backgroundA->layers(), [this](int mask) {
+  auto *layers = MapBackground::button(this, backgroundA->layers(), [this](int mask) {
     backgroundA->setLayers(mask); backgroundB->setLayers(mask); mapA->replot(); mapB->replot();
-  }), 0, 6);
+  });
   heatA = makePlot("fitHeatmapA", tr("Station / period nRMS"), tr("Period (s)"), tr("Station"));
   heatB = makePlot("fitHeatmapB", tr("Station / period nRMS"), tr("Period (s)"), tr("Station"));
   mapScaleA = colorScale(mapA); mapScaleB = colorScale(mapB);
@@ -243,12 +223,15 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   connect(colorMap, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { updateDetails(); });
   connect(reverseColors, &QCheckBox::toggled, this, [this] { updateDetails(); });
   connect(stationNames, &QCheckBox::toggled, this, [this] { updateDetails(); });
-  addToolGroup(tr("Fit tools"), tr("Data and output"), controls);
-  addToolGroup(tr("Fit appearance"), tr("Spatial colors"), colorLayout);
-  auto *details = new QHBoxLayout;
-  details->addWidget(new QLabel(tr("Left:"), this)); details->addWidget(detailA);
-  details->addWidget(new QLabel(tr("Right:"), this)); details->addWidget(detailB);
-  addToolGroup(tr("Fit tools"), tr("Spatial comparison"), details);
+  addToolGroup(tr("Fit tools"), tr("Data and output"), {
+    {tr("Errors"), errorSource, tr("nRMS = √mean(((predicted − observed) / error)²). Response uses errors supplied by the inversion. Observed uses survey errors including floors. N counts matching unmasked scalars out of all supplied rows. The dotted line marks nRMS = 1.")},
+    {tr("Colors"), curveColors}, refreshButton, pdf});
+  addToolGroup(tr("Fit tools"), tr("Spatial comparison"), {{tr("A"), detailA}, {tr("B"), detailB}});
+  addToolGroup(tr("Fit appearance"), tr("Spatial colors"), {
+    {tr("Colormap"), colorMap, tr("Both panels share color limits. Auto fits the checked responses. Manual limits clip to endpoint colors. Grey means no matching observations.")},
+    reverseColors, stationNames, layers});
+  addToolGroup(tr("Fit appearance"), tr("Map nRMS"), {mapLimits.automatic, {tr("Min"), mapLimits.minimum}, {tr("Max"), mapLimits.maximum}});
+  addToolGroup(tr("Fit appearance"), tr("Heatmap nRMS"), {heatLimits.automatic, {tr("Min"), heatLimits.minimum}, {tr("Max"), heatLimits.maximum}});
   splitter->setObjectName("fitMainSplit");
   setupRanges(); setExportButton("pdf", pdf);
   setStateRefresh([this] { updatePlots(); refreshRanges(); });
@@ -478,7 +461,6 @@ void FitStatisticsWindow::updateDetails()
 
 void FitStatisticsWindow::setupRanges()
 {
-  auto *fields = new QHBoxLayout;
   rangePlot = new QComboBox(this); rangePlot->setObjectName("fitRangePlot");
   rangePlot->addItems({tr("Overall"), tr("By period"), tr("Histogram"), tr("By component"), tr("By station")});
   rangeAxis = new QComboBox(this); rangeAxis->setObjectName("fitRangeAxis"); rangeAxis->addItems({tr("X axis"), tr("Y axis")});
@@ -486,12 +468,10 @@ void FitStatisticsWindow::setupRanges()
   rangeMin = new QDoubleSpinBox(this); rangeMin->setObjectName("fitRangeMin");
   rangeMax = new QDoubleSpinBox(this); rangeMax->setObjectName("fitRangeMax");
   for(auto *spin: {rangeMin, rangeMax}) { spin->setRange(-1e18, 1e18); spin->setDecimals(8); spin->setKeyboardTracking(false); }
-  fields->addWidget(rangePlot); fields->addWidget(rangeAxis); fields->addWidget(rangeAuto);
-  fields->addWidget(new QLabel(tr("Min:"), this)); fields->addWidget(rangeMin);
-  fields->addWidget(new QLabel(tr("Max:"), this)); fields->addWidget(rangeMax);
-  auto *reset = new QPushButton(tr("Fit all axes"), this); reset->setObjectName("fitAxesAutoscale"); fields->addWidget(reset);
-  rangeError = new QLabel(this); rangeError->setObjectName("fitAxisRangeError"); fields->addWidget(rangeError);
-  addToolGroup(tr("Fit appearance"), tr("Axis ranges"), fields);
+  auto *reset = new QPushButton(tr("Fit all axes"), this); reset->setObjectName("fitAxesAutoscale");
+  rangeError = new QLabel(this); rangeError->setObjectName("fitAxisRangeError");
+  addToolGroup(tr("Fit appearance"), tr("Axis ranges"), {
+    rangePlot, rangeAxis, rangeAuto, {tr("Min"), rangeMin}, {tr("Max"), rangeMax}, reset, rangeError});
   connect(rangePlot, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { refreshRanges(); });
   connect(rangeAxis, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { refreshRanges(); });
   const auto apply = [this] {

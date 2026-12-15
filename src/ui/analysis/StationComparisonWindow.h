@@ -29,12 +29,14 @@ private:
   void rebuild();
   void selectNearest();
   void draw();
+  void projectSites(const SurveyCoordinates &coordinates);
   void updateSharedMap();
   void highlightStation();
   class Overlay;
   QPointer<Overlay> overlay;
   QPointer<QCustomPlot> sharedMap;
   SurveyCoordinates sharedCoordinates;
+  QHash<QString, QPointF> sitePositions;
   SharedMapInteraction sharedInteraction;
   QPoint sharedPress;
   std::shared_ptr<MTSurveyData> survey;

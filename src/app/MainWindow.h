@@ -33,7 +33,7 @@
 #include <memory>
 #include <vector>
 
-#include "app/ProjectFile.h"
+#include "app/ProjectSession.h"
 #include "ui/maps/MapPlot.h"
 #include "ui/plots/MTDataPlot.h"
 #include "core/ImpedanceAnalysis.h"
@@ -42,13 +42,11 @@ namespace Ui {
 class MainWindow;
 }
 class MapBackground;
-class QStackedWidget;
 class RhoPlusOverlay;
-class SurveyHistory;
 class AutoMaskWorkflow;
 class TFViewControls;
-class WorkspaceTabs;
-class WorkspaceView;
+class StationNavigator;
+class WorkspaceController;
 
 class MainWindow : public QMainWindow
 {
@@ -57,9 +55,10 @@ class MainWindow : public QMainWindow
 public:
   explicit MainWindow(QWidget *parent = nullptr);
   ~MainWindow();
+protected:
+  void closeEvent(QCloseEvent *event) override;
 
 private slots:
-  void createStationsList();
   void updateMap();
   void updatePlots(bool rescaleAxes = true);
   void stationSelected(const QCPDataSelection &selection);
@@ -102,27 +101,10 @@ private:
   MapBackground *mapBackground;
   void setupListContextMenu();
   void setupRibbon();
-  void setupWorkspace();
-  QWidget *openWorkspace(const QString &type, bool create = false, const QJsonObject &saved = {});
-  WorkspaceView *createWorkspaceView(const QString &type);
-  WorkspaceView *activeAnalysis() const;
-  QString currentStationName() const;
-  void updateWorkspaceActions();
-  void activateWorkspace();
-  void syncCentralMap(bool refreshCoordinates = false);
-  void updateStationCoordinates(const SurveyCoordinates &coordinates, const std::vector<std::array<double, 3>> &locations);
-  QJsonObject workspaceSnapshot(QWidget *view) const;
-  QJsonObject saveWorkspace() const;
-  void restoreWorkspace(const QJsonObject &state);
-  void clearWorkspace();
-  void exportWorkspace(const QString &format);
-  WorkspaceTabs *workspaces = nullptr;
-  QStackedWidget *sharedMapHost = nullptr;
+  friend class WorkspaceController;
+  std::unique_ptr<WorkspaceController> workspace;
   std::vector<CommandRibbon::Page> tfTools;
-  QList<QJsonObject> closedViews;
-  bool restoringWorkspace = false;
 
-  void updateStationDetails();
   TFViewRange viewRange(int index) const;
   void setViewRange(int index, TFViewRange range);
   void applyViewStyle();
@@ -146,10 +128,11 @@ private:
 private:
   Ui::MainWindow *ui;
 
-  std::shared_ptr<MTSurveyData> mtSurvey;
-  std::unique_ptr<SurveyHistory> history;
+  ProjectSession session;
+  std::unique_ptr<StationNavigator> navigator;
+  bool saveProject();
+  bool confirmReplacement();
   void restoreSurveyView();
-  std::map<std::string, MTSurveyData> mtResponses;
   std::vector<std::shared_ptr<MTDataPlot>> plotHandlers;
   std::unique_ptr<MapPlot> mapHandler;
 
@@ -163,7 +146,7 @@ private:
   QCustomPlot *plot21;
   QCustomPlot *plot22;
 
-  QString projectFile, lastDirectory;
+  QString lastDirectory;
 
   QLabel *coordinateInfoLabel;
   QComboBox *mapCoordinateSwitch;
