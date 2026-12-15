@@ -6,6 +6,7 @@
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/complex.hpp>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -13,6 +14,38 @@ namespace ProjectFile {
 namespace {
 constexpr std::uint32_t magic = 0x45444954; // EDIT
 constexpr std::uint32_t currentVersion = 11;
+
+// Boost records sizeof(long) even though no project field uses a native long.
+// Windows x64 and Linux x64 agree on the payload, including 64-bit size_t.
+// For this one ABI difference, validate the header and leave the stream at the
+// payload. Otherwise rewind for Boost's normal header and version checks.
+std::uint16_t crossPlatformHeader(std::istream &input)
+{
+  const std::string signature = boost::archive::BOOST_ARCHIVE_SIGNATURE();
+  std::size_t length = 0;
+  input.read(reinterpret_cast<char *>(&length), sizeof(length));
+  if(!input || length != signature.size())
+    throw std::runtime_error("Invalid project header or unsupported word size.");
+
+  std::string name(length, '\0');
+  std::uint16_t version = 0;
+  std::array<unsigned char, 4> widths{};
+  std::uint32_t byteOrder = 0;
+  input.read(name.data(), name.size());
+  input.read(reinterpret_cast<char *>(&version), sizeof(version));
+  input.read(reinterpret_cast<char *>(widths.data()), widths.size());
+  input.read(reinterpret_cast<char *>(&byteOrder), sizeof(byteOrder));
+  if(!input || name != signature) throw std::runtime_error("Invalid project header.");
+
+  const bool otherLong = (sizeof(long) == 8 && widths[1] == 4) || (sizeof(long) == 4 && widths[1] == 8);
+  if(sizeof(std::size_t) == 8 && otherLong && widths[0] == sizeof(int) &&
+     widths[2] == sizeof(float) && widths[3] == sizeof(double) && byteOrder == 1 &&
+     version >= 8 && version <= boost::archive::BOOST_ARCHIVE_VERSION())
+    return version;
+
+  input.seekg(0);
+  return 0;
+}
 
 // Keep the original field order and Boost object boundaries for each .mtd version.
 struct PlotArchive {
@@ -56,12 +89,15 @@ QByteArray plotState(PlotOptions plots) {
 }
 
 Contents load(const QString &path) {
-  std::ifstream input(path.toStdString(), std::ios::binary);
+  std::ifstream input(std::filesystem::u8path(path.toStdString()), std::ios::binary);
   if(!input) throw std::runtime_error("Cannot open the project.");
+  const auto foreignVersion = crossPlatformHeader(input);
   Contents result;
   std::uint32_t marker = 0;
   {
-    boost::archive::binary_iarchive archive(input);
+    boost::archive::binary_iarchive archive(input, foreignVersion ? boost::archive::no_header : 0);
+    if(foreignVersion) archive.set_library_version(boost::serialization::library_version_type(foreignVersion));
+    const auto payload = input.tellg();
     archive >> marker;
     if(marker == magic) {
       std::uint32_t version = 0;
@@ -78,14 +114,12 @@ Contents load(const QString &path) {
         result.workspace = QJsonDocument::fromJson(QByteArray::fromStdString(workspace)).object();
         if(result.workspace.value("schema").toInt() != 1) throw std::runtime_error("Invalid workspace.");
       }
+    } else {
+      // Reading a primitive marker does not change Boost's object tracking.
+      // Unmarked archives start directly with the survey after the header.
+      input.seekg(payload);
+      archive >> result.survey >> result.responses;
     }
-  }
-  // Only unmarked projects start with the survey itself. Never reinterpret
-  // a damaged or newer marked archive as this older layout.
-  if(marker != magic) {
-    input.seekg(0);
-    boost::archive::binary_iarchive legacy(input);
-    legacy >> result.survey >> result.responses;
   }
   if(!result.survey) throw std::runtime_error("The project contains no survey.");
   return result;

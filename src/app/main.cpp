@@ -47,6 +47,9 @@ int main(int argc, char *argv[])
 
   MainWindow w;
   w.show();
+  const auto args = QCoreApplication::arguments();
+  if(args.size() == 2 && args.at(1).endsWith(".mtd", Qt::CaseInsensitive))
+    w.openProject(QFileInfo(args.at(1)).absoluteFilePath());
 
   return a.exec();
 }

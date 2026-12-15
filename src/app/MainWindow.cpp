@@ -722,7 +722,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::on_actionLoad_project_triggered()
 {
-  const auto path = QFileDialog::getOpenFileName(this, tr("Open project file"), lastDirectory, tr("Project file (*.mtd)"));
+  openProject(QFileDialog::getOpenFileName(this, tr("Open project file"), lastDirectory, tr("Project file (*.mtd)")));
+}
+
+void MainWindow::openProject(const QString &path)
+{
   if(path.isEmpty() || !confirmReplacement()) return;
 
   ProjectFile::Contents loaded;

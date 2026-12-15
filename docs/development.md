@@ -144,6 +144,11 @@ schema version inside the archive. Format 11 stores independent scalar
 uncertainties. The Boost class versions for station and survey data govern
 how older archives recover those errors.
 
+The Windows x64 and Linux x86-64 Boost headers differ in the width of
+`long`. The reader accepts that difference because the project payload
+contains no native `long` fields and both systems use 64-bit collection sizes.
+Keep that constraint in mind when adding serialized fields.
+
 `src/ui/workspace/WorkspaceState.cpp` implements the common state format for editors, plot
 ranges, splitters, internal tabs, and list/tree checkboxes. Keep widget object
 names and station/response `Qt::UserRole` identities stable across refactors.

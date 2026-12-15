@@ -44,6 +44,11 @@ preserves the line. Projects from format version 10 onward include workspace
 state. Earlier projects open in TF view. Calculated previews are recomputed from the loaded
 data. Closed-tab recovery lasts for the current session.
 
+Open a project with **Project → Open** or pass its path when starting the app,
+for example `./EDITools "Survey A.mtd"` on Linux or `EDITools.exe "Survey A.mtd"`
+on Windows. The reader accepts projects from both Windows x64 and Linux x86-64.
+Opening a project leaves the file unchanged.
+
 Saving writes project format 11. If you also use an earlier EDITools release,
 keep a copy of the original `.mtd` file before saving. Older releases cannot
 read the updated file.

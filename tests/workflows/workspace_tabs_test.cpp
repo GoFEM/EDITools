@@ -39,7 +39,7 @@ void unsaved_project(const QString &directory)
   } prompts;
   qApp->installEventFilter(&prompts);
   MainWindow window;
-  file_action(window, "actionLoad_project", {original});
+  window.openProject(original);
   auto *table = widget<QTreeWidget>(window, "stationList");
   select_station(window, "B");
   widget<QCustomPlot>(window, "plot11")->xAxis->setRange(1., 5.);

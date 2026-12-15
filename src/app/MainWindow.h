@@ -55,6 +55,7 @@ class MainWindow : public QMainWindow
 public:
   explicit MainWindow(QWidget *parent = nullptr);
   ~MainWindow();
+  void openProject(const QString &path);
 protected:
   void closeEvent(QCloseEvent *event) override;
 
