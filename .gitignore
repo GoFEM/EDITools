@@ -10,14 +10,46 @@ compile_commands.json
 CTestTestfile.cmake
 _deps
 CMakeUserPresets.json
-build/*
-
-# Local editor settings, packaged dependencies and survey projects.
-/.vscode/
+/build/
+/build-*/
+/cmake-build-*/
 /dist/
-*.mtd
+
+# Local editor settings and crash dumps.
+/.vscode/
+/core
+core.[0-9]*
+*.dmp
+*.stackdump
 __pycache__/
 *.py[cod]
 
-# Optional geographic datasets are external, not repository assets.
-/data/natural-earth/
+# Local surveys, inversion runs and exports, including free-form text inputs.
+/data/
+/exports/
+/output/
+/results/
+*.[eE][dD][iI]
+*.[mM][tT][dD]
+*.[gG][oO][fF][eE][mM]
+*.[dD][aA][tT]
+*.[dD][aA][tT][aA]
+!/tests/data/native_mt_example.data
+*.[rR][eE][cC][vV][sS]
+*.[fF][rR][eE][qQ][sS]
+*_predicted_iter*.[tT][xX][tT]
+.editools-export-*/
+
+# Station tables, audits, reports and plot images.
+*.[cC][sS][vV]
+*.[pP][dD][fF]
+*.[pP][nN][gG]
+!/resources/**/*.png
+!/docs/media/**/*.png
+
+# Local terrain, map datasets and cached tiles.
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[xX][yY][zZ]
+*.tile
+/share/natural-earth/

@@ -34,6 +34,47 @@ root (`Release/` for a multi-configuration generator), so packaging commands and
 test executable names remain stable. Build outputs, downloaded dependencies,
 external map datasets and personal survey projects are not source-tree assets.
 
+## Survey data and commit privacy
+
+Keep field data outside the checkout or under the ignored top-level `data/`
+directory. Use `results/`, `output/` or `exports/` for local work. The ignore
+rules cover common survey, project and inversion formats, including EDI and
+the receiver and frequency files that accompany exports. Plain text responses
+can have arbitrary names, so keep them in one of these directories.
+
+Before sharing changes, review `git diff --cached --name-status` and the
+contents of any new fixtures or screenshots. Ignore rules do not protect
+already tracked files. Use synthetic data for new tests. Identify the source
+and usage terms for any public demonstration data.
+
+To keep a personal address out of future commits, copy the noreply address
+from your GitHub email settings and run
+`git config --local user.email "YOUR_NOREPLY_ADDRESS"` in this checkout.
+Check both `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` locally.
+This setting applies to this clone and leaves earlier commits unchanged.
+
+## Historical icons
+
+The original v1.0 tree included four PNG files under `resources/icons/`
+(previously `Icons/`). They are absent from the current tree. Each file
+matches the corresponding `designer_`-prefixed file byte for byte in
+`tools/designer/designer/images/` in the
+[Qt/X11 Free 3.3.8b archive](https://download.qt.io/archive/qt/3/qt-x11-free-3.3.8b.tar.gz.mirrorlist).
+The archive SHA-256 is `1b7a1ff62ec5a9cb7a388e2ba28fda6f960b27f27999482ebeceeadb72ac9f6e`.
+
+| Historical file | SHA-256 |
+| --- | --- |
+| `fileopen.png` | `719db9effa8327d10a581ed2aa17a67b220072bc0488f898f61f493e816aca9a` |
+| `filesave.png` | `4fd8834ef74d405afa1ee00a3d46a0c7f133a7c6e40deed65c5845566395d172` |
+| `help.png` | `46655eb9fab763a91c9e60ef95f14395a19255aa71d3be5d690073ba202bbdd2` |
+| `print.png` | `4d588c119610356fa5630040cb108def6647138ac4d07f3e44664debb84779f2` |
+
+Qt Designer's `designer.pro` lists all four images. Its `mainwindow.cpp`
+credits Trolltech ASA (2000–2008) and identifies GPL versions 2 or 3 for
+that source file. The PNGs contain no separate license statement.
+See the [current Fluent icon notices](../resources/icons/fluent/README.md)
+for the SVGs in use today.
+
 ## Workspace implementation
 
 The application uses one `MainWindow` per survey. The station table and shared
