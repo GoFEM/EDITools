@@ -3,6 +3,7 @@
 [Guide contents](README.md) · [← Editing and masking](editing.md) · [Maps and geographic layers →](maps.md)
 
 - [Data fit analysis](#data-fit-analysis)
+- [Scalar uncertainties](#scalar-uncertainties)
 - [Neighbouring-station comparison](#neighbouring-station-comparison)
 - [Impedance validity and rho+](#impedance-validity-and-rho)
 - [Survey impedance averages](#survey-impedance-averages)
@@ -10,14 +11,30 @@
 
 ## Data fit analysis
 
-Open **Views → Statistics / RMS** to open a comparison tab. Check or
-uncheck any loaded response to include it in the overall nRMS, period, component,
-station and normalized-residual plots. Each response keeps the same color across
-the comparison plots; the list shows its nRMS and matched/available scalar count.
-All residuals, including outliers, contribute to the histograms and statistics.
+Open **Analysis → Fit statistics / RMS** and check the responses to compare. Each
+response keeps the same color across the plots. The list shows its nRMS and
+the number of matched scalars out of all supplied rows. The TF view, survey
+report and default fit tab use the same calculation with **Response** errors.
+
+Each supplied scalar contributes one residual, `(predicted − observed) / σ`.
+The nRMS is the square root of the mean squared residual. Matching uses the
+station name and exact frequency, with the nearest observed frequency accepted
+if it differs by less than 0.1% of the response frequency. Phase differences
+wrap at ±180°. Real and imaginary parts count separately. A curve derived for
+display contributes only if the response file also supplied its scalar rows.
+For example, a file with only real and imaginary Zxy at one frequency supplies
+two residuals even when EDITools displays resistivity and phase as well.
+
+In the fit tab, choose **Errors → Observed** to use the current survey errors
+including floors. Both modes skip masked or missing observations, disabled
+stations and rows whose selected error is zero, negative or nonfinite. All
+remaining residuals, including outliers, contribute to the histogram and
+statistics. An empty match shows **N/A**. Compare the counts before comparing
+scores because responses can cover different subsets of the data. **Refresh**
+recomputes the statistics on demand.
 
 **Maps and heatmaps** compares two checked responses. The station map appears
-in the shared area at the left; use **Fit appearance → Shared map** to choose
+in the shared area at the left. Use **Fit appearance → Shared map** to choose
 response A or B. Only one geographic map is visible. Heatmaps remain side by
 side in the analysis tab, with shared axes and color scales. Stations are ordered north to south, and grey cells mark
 missing comparisons. Select either response from the dropdowns. Pan and zoom
@@ -28,24 +45,42 @@ Use **Fit appearance → Axis ranges** to choose a statistics plot and its X or 
 axis. Leave **Auto range** checked to fit the enabled responses, or turn it off
 to set the minimum and maximum. **Fit all axes** resets the ranges. **Colors** changes the
 comparison palette. In **Maps and heatmaps**, choose the **Colormap** and
-optionally **Reverse** it; uncheck **Auto** beside either nRMS range to edit
+optionally **Reverse** it. Uncheck **Auto** beside either nRMS range to edit
 its limits. Map and heatmap ranges are independent and shared by their two
 panels. Values beyond the limits use the endpoint colors. These display
 settings survive response selection and refresh, apply to the PDF export,
 and leave the underlying statistics unchanged. The **Station names** checkbox
 shows or hides labels on both RMS maps.
 
-The default normalization uses the errors stored with the inversion responses,
-as in an inversion data report. Choose **Errors: Observed** to use
-the survey's current error floors instead. Masked data and disabled stations
-are excluded in both modes. Statistics update after imports, masks, error-floor
-changes and decimation; **Refresh** recomputes them on demand. Imported response
-values and individual scalar errors are preserved in saved projects. Different
-matched counts mean the responses cover different subsets of the observations.
+## Scalar uncertainties
+
+Impedance and tipper retain separate standard errors for their real and
+imaginary parts. They share a mask. EDI provides a single variance per complex
+component, so both parts start with the same standard error. Native and GoFEM
+files can supply different errors. Floors apply separately to each part.
+Interpolation uses the same log-period weights for each error as for its
+value. Plots, analysis, export and saved projects use these individual errors.
+
+Derived uncertainties assume independent input scalars. For impedance
+`Z = x + iy` at frequency `f`, the first-order standard errors are
+
+- `σρ = hypot(x σx, y σy) / (π μ₀ f)` in Ω m.
+- `σφ = (180 / π) hypot(y σx, x σy) / (x² + y²)` in degrees.
+
+For the phase tensor `Φ = X⁻¹ Y`, where `X` and `Y` are the real and imaginary
+impedance matrices, EDITools propagates each scalar through
+`dΦ = X⁻¹ (dY − dX Φ)`. Rotated impedances and invariants likewise propagate
+errors from the original tensor entries. Explicit resistivity, phase and
+phase-tensor rows take precedence over derived curves on import.
+
+Older projects with the original response rows recover the separate errors
+when the station frequency grid still matches those rows. If only a shared
+error survives, both parts use it. Projects without response rows use the
+stored components with positive finite errors as a best estimate of coverage.
 
 ## Neighbouring-station comparison
 
-**Views → Neighbours** uses the current station in the main station table as its
+**Analysis → Neighbours** uses the current station in the main station table as its
 reference and overlays its nearest enabled neighbours. Select another row in
 the main table to change the reference and choose its nearest neighbours.
 The ribbon shows the reference name; **Nearest** reapplies the neighbour count,
@@ -64,7 +99,7 @@ can still be checked manually. This comparison does not change data or masks.
 
 ## Impedance validity and rho+
 
-Open **Views → Rho+ analysis** to compare a station's measured
+Open **Analysis → Rho+ validity** to compare a station's measured
 apparent resistivity and phase with fitted rho+ responses. Select the station;
 **XY / YX** shows both off-diagonal components together, with independent fits
 drawn as thin dashed lines in their component colors. The **XY** and **YX**
@@ -75,7 +110,7 @@ component explicitly. **YX**
 is shown as `−Zyx` to use the same sign convention as XY. Phase is not folded
 into the first quadrant, so anomalous phases remain visible.
 
-Use **TF tools → Rho+ guides** to overlay thin, dashed XY/YX fits on the main
+Use **TF appearance → Rho+ guides** to overlay thin, dashed XY/YX fits on the main
 resistivity and phase plots in their component colors. They follow the existing
 component visibility and phase-wrapping controls and refresh after masking or
 unmasking, preserving the current axes. The guides cannot be selected for masking
@@ -145,7 +180,7 @@ the shared history. Navigating stations preserves undo; other edits add their ow
 
 ## Survey impedance averages
 
-Open **Views → Survey averages** to display station responses and
+Open **Analysis → Survey averages** to display station responses and
 their **Regional geometric mean**. Check stations in the list to include them;
 the two checkboxes above the plots control curve visibility. Disabled survey
 stations and masked or incomplete required components cannot contribute.
@@ -184,7 +219,7 @@ its station enable flags remain unchanged.
 
 ## Polarity review
 
-Open **Views → Polarity review** (or **Data → Polarity review…** in classic
+Open **Analysis → Polarity** (or **Data → Polarity review…** in classic
 menus) to flag likely station polarity reversals relative to nearby stations.
 The table shows reversed / matched period counts for XY and YX; hover for the
 usable-period count. **No flag** means the test did not identify a sustained

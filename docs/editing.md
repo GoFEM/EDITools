@@ -83,32 +83,34 @@ curves; period axes stay synchronized and **Fit view** restores the overview.
 
 ## Auto masking
 
-The TF **Auto mask** ribbon controls the station preview. **Settings** opens the
-**Mask settings** ribbon, with thresholds and neighbour options shown for the
-enabled criteria. **Detailed review** opens a workspace tab with its own copied
-settings, candidate table and plots. Its **Mask review** ribbon contains scope,
-Analyze, associated-mask options, CSV and Apply. Changing data or settings
-invalidates the preview; Analyze again before applying. Applied masks use the
-project's shared Undo history.
+On the TF **Auto mask** ribbon, turn on **Preview** to mark candidates with
+red circles on the station plots, including tipper lines or arrow anchors.
+**Previous / Next** selects the new station in the table, scrolls it into view
+and highlights it on the shared map. This replaces the previous table selection.
+**Apply** masks the current preview. **Apply + next** also advances.
 
+Previews run in the background on a snapshot of the survey. Changing station
+clears old markers immediately. Revisiting a station can reuse recent results
+until you change the data or analysis settings. **Apply** becomes available
+once the current preview contains suggested edits.
 
-Use the **Auto mask** ribbon tab (or the **Auto mask** classic menu). **Preview**
-marks candidates with red circles directly on the main station plots, including
-tipper lines or arrow anchors. **Previous / Next** selects the new station in the table, scrolls it into view,
-and highlights it on the shared map. This replaces the previous table selection. **Apply** masks the current preview; **Apply + next**
-also advances. **Apply to selected** evaluates the selected enabled sites with
-the same settings and applies them in one Undo step. Cancelling that calculation
-applies nothing. Unselected sites can provide neighbour references but are not edited.
+- **Apply to selected** checks the selected enabled stations and applies the
+  results in one Undo step. Other stations can provide neighbour references.
+  Changing the selection while it runs cancels the batch.
+- **Detailed review** opens a workspace tab with its own copy of the settings.
+  On **Mask review**, choose the scope and click **Analyze** to see a table of
+  scores, per-point checkboxes and plots. After changing the data or thresholds,
+  run **Analyze** again. The ribbon also controls associated edits, CSV export
+  and **Apply checked**.
+- Both calculations show progress. **Cancel** discards the entire calculation
+  without changing masks. Results from an earlier survey or settings are
+  discarded automatically.
 
-The ribbon has independent check and component switches for **XY**, **YX**, **Tzx**
-and **Tzy**. **Settings** opens the shared threshold editor; **Detailed review**
-provides per-point checkboxes, scores, plots and CSV export for selected or all
-enabled sites. Checks are **Rho+ / dispersion**, **Period outliers**, **Neighbours**,
-and **Uncertainty**. Disabled checks are not evaluated.
-**Minimum flags** defaults to one: any enabled check can nominate points for review.
-Increase it to require agreement; this can exclude noisy points that only fail the
-uncertainty check. Main-plot previews refresh after station, mask or setting changes.
-Detailed review clears old suggestions until **Analyze** runs again.
+The ribbon has separate switches for **XY**, **YX**, **Tzx** and **Tzy**.
+**Settings** opens the **Mask settings** ribbon with controls for the enabled
+checks. Disabled checks are skipped. **Minimum flags** defaults to one, so
+any enabled check can nominate a point. Requiring agreement can exclude noisy
+points that fail only the uncertainty check.
 
 - Rho+ uses the existing joint resistivity/phase fit and propagated main-data
   errors. Only converged, grid-stable fits contribute. Dispersion consistency is
@@ -158,7 +160,7 @@ operation is one step; edits that leave the data unchanged add no step.
 Select several stations and choose **Delete** from their context menu to remove
 them together. One **Undo** restores the whole selection.
 
-**Edit → History** lists the latest 20 operations. Select a step to move back
+**Edit → Edit history** lists the latest 20 operations. Select a step to move back
 or forward; a new edit after undo discards the redo branch. **Open original
 survey** opens an independent copy of the survey as it was loaded in this
 session, for comparison. History is kept in memory and starts afresh when a

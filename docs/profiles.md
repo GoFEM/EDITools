@@ -9,7 +9,7 @@
 - [Strike roses](#strike-roses)
 - [Extract and export](#extract-and-export)
 
-Open **Views → 2D profile**, or click **2D profile…** beside the station map,
+Open **Analysis → 2D profile** or **Map → 2D profile**
 to draw a corridor on the shared map at the left and inspect its stations.
 The profile tab contains sections and the corridor table, with no duplicate map.
 Section colourbars use a compact width and match the height of the data area,

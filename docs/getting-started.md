@@ -13,8 +13,9 @@
 
 **TF view** is the default, pinned first tab. Open a profile, period map,
 statistics, neighbouring-station comparison, Rho+ analysis, survey average,
-polarity review, period layout or detailed auto-mask review from **Views**
-or **Auto mask**. The analysis opens beside TF view in the same project window.
+or polarity review from **Analysis**. Use **Edit → Resample** for period layout
+and **Auto mask → Detailed review** to inspect mask proposals. Each opens
+beside TF view in the same project window.
 The station table, calculated responses and survey map stay on the left across
 all tabs. Only the area to their right switches between TF and analysis views;
 the active view's controls appear in the ribbon. Every geographic analysis uses
@@ -23,9 +24,9 @@ for their active tab. Period/PT maps replace the survey map there; the period
 tab shows station values. For fit statistics, **Fit appearance → Shared map**
 selects response A or B. Switching tabs restores the corresponding map.
 
-A view command returns to an existing tab. **Views → New view** opens another
-instance; **Duplicate view** copies the current analysis and its settings.
-Double-click a tab or use **Rename tab** to change its name; **F2** also works
+A view command returns to an existing tab. **Project → New tab** opens another
+instance. **Duplicate** copies the current analysis and its settings.
+Double-click a tab or use **Rename** to change its name; **F2** also works
 when the tab bar has keyboard focus. Drag tabs to reorder them. TF view stays
 first and cannot be closed. Close an analysis with its cross or **Ctrl+W**;
 **Ctrl+Shift+T** reopens the most recently closed tab, including its settings.
@@ -39,11 +40,22 @@ command restores survey edits. Inactive analyses refresh when selected.
 
 Saving a project stores the open tabs, their names, order, settings and active
 tab. Profile vertices are stored geographically, so changing the UTM origin
-preserves the line. Version 10 projects include this workspace state; older
-projects open in TF view. Calculated previews are recomputed from the loaded
+preserves the line. Projects from format version 10 onward include workspace
+state. Earlier projects open in TF view. Calculated previews are recomputed from the loaded
 data. Closed-tab recovery lasts for the current session.
 
-**Views → Station navigator** collapses or restores the shared station/map
+Saving writes project format 11. If you also use an earlier EDITools release,
+keep a copy of the original `.mtd` file before saving. Older releases cannot
+read the updated file.
+
+When you close a project or open another one, **Save** writes your changes,
+**Discard** leaves the saved file untouched and **Cancel** returns to the
+current project. A cancelled or failed save keeps the project open. The prompt
+covers imported data, survey edits, loaded responses, tab changes and saved
+display settings. Browsing TF stations, switching tabs or zooming alone does
+not require a save.
+
+**Project → Station panel** collapses or restores the shared station/map
 sidebar. Drag its divider to adjust the width for every view. **Open as survey** and **Create survey**
 produce an independent project window with its own data and edit history.
 
@@ -58,12 +70,23 @@ and, in UTM mode, the zone and origin. A dash indicates missing coordinates.
 
 ## Command ribbon
 
-**Project**, **Edit**, **Views** and **Export** stay available. Additional pages
-follow the active workspace: **TF tools / TF appearance / Auto mask / Mask
-settings**, **Profile tools / Profile appearance / Strike tools**, **Map tools /
-Map appearance**, and the corresponding analysis tools. Open project, Save,
-Undo and Redo remain in the upper left. Component visibility controls remain
-beside their plots.
+Use **Ctrl+K** to find a command or setting on the available pages. Select a
+result to reveal the control, then decide whether to use it. On narrow windows
+the shortcut brings up the search field.
+
+| Page | What you can do |
+| --- | --- |
+| **Project** | Open or save a project, import EDI stations or responses, manage tabs and show the station panel. |
+| **Edit** | Mask data, link Z and PT, resample, decimate, set error floors or undo an edit. |
+| **Analysis** | Open a period map or profile, compare neighbours, check polarity or Rho+ validity, and review fit statistics. |
+| **Map** | Choose layers, topography, station labels and coordinates for the survey map. |
+| **Export** | Save the current view, a survey report or inversion files. |
+
+Open, Save, Undo and Redo remain in the upper left. In TF view, use
+**TF appearance** for ranges, colours, markers and display options, **Auto mask**
+for previews and application, and **Mask settings** for thresholds. Other tabs
+provide their own pages, such as **Profile tools**, **Profile appearance** and
+**Strike tools**. Component visibility controls remain beside the plots.
 
 Controls appear when their settings apply. For example, rotation reveals strike
 options; Manual reveals the angle; automatic strike or PT filtering reveals
@@ -81,8 +104,8 @@ keyboard shortcuts work in both layouts. **Plot → Configure TF view** opens
 **TF appearance**. Opening an analysis exposes its contextual ribbon controls.
 Hover over a command for its description.
 
-**Export → Active view PNG** captures the active view. **Active view PDF / CSV**
-uses that view's export where available. **Survey PDF**, **Native MT** and
+**Export → Image PNG** captures the active view. **View PDF** and **Table CSV**
+use that view's export where available. **Survey PDF**, **Native MT** and
 **GoFEM** operate on the survey and have their own selection controls.
 
 ## EDI import and nearby periods
@@ -131,7 +154,7 @@ sites, including disabled sites and masked periods. Existing station values,
 errors, masks and period layouts remain unchanged. This option is unavailable
 without an existing layout or when no usable target values can be produced.
 
-Interpolation uses the same engine as **Edit → Layout / resample**: real and
+Interpolation uses the same engine as **Edit → Resample**: real and
 imaginary transfer functions are interpolated against log(period), with no
 extrapolation and a default **Max gap ratio** of **2**. **Respect masks** is on
 by default. Errors use weighted endpoint standard errors; derived quantities
@@ -153,8 +176,10 @@ switching back to **Keep original** discards the interpolation preview;
 
 Load the observed EDI data or an existing project, then use **Project → Responses**.
 Select any mix of GoFEM and native MT inversion response files. EDITools detects
-the format from the first data row. For numeric GoFEM component IDs, use
-`Plane_wave` or `PW` in the source column. Select a file in **Calculated
+the format from the first data row. To override detection, choose **GoFEM
+responses** or **Native MT responses** in the file type list. That choice
+applies to every selected file. Use it for ambiguous numeric GoFEM IDs when
+the source column differs from `Plane_wave` or `PW`. Select a file in **Calculated
 responses** to overlay its curves on the selected station.
 The last selected filename in sorted order is displayed immediately.
 
@@ -177,9 +202,11 @@ tipper responses appear as dashed arrows and phase tensors as unfilled ellipse
 outlines. Missing vector components or incomplete tensors are omitted; projects
 with saved tipper projections retain those projections.
 
-The original scalar values and separate real/imaginary errors are retained for
-fit statistics and project saving. GoFEM permits zero response errors for plotting;
-those rows can be compared using **Errors: Observed**, but are excluded
+Project format 11 preserves separate real and imaginary uncertainties through
+plotting, error floors, resampling, fit statistics and inversion export.
+[Scalar uncertainties](analysis.md#scalar-uncertainties) explains how older
+projects are read. GoFEM permits zero response errors for plotting.
+Those rows can be compared using **Errors: Observed**, but are excluded
 from **Errors: Response** normalization. Blank lines and `#` comments
 are accepted; GoFEM also accepts trailing `#` comments. Malformed or duplicate
 scalar rows are reported with a line number.
@@ -237,7 +264,7 @@ outlines show the selected calculated response. Missing or undefined tensors
 are omitted. Select ellipse centers to mask/unmask all four PT entries at those
 periods. **Link Z / PT** controls the corresponding impedance masks; tipper masks
 remain independent. Use **Edit → Group masking** to inspect or mask individual
-PT entries. **Export → Active view PNG** exports the displayed layout; the survey PDF
+PT entries. **Export → Image PNG** exports the displayed layout; the survey PDF
 retains its own plot settings.
 
 ## Plot hotkeys

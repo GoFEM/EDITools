@@ -37,9 +37,24 @@ external map datasets and personal survey projects are not source-tree assets.
 ## Workspace implementation
 
 The application uses one `MainWindow` per survey. The station table and shared
-map host sit outside `WorkspaceTabs`; the pinned TF view and analysis views sit
-inside it. `src/app/MainWindowWorkspace.cpp` creates and connects views, switches the
-active ribbon context, and saves the tab arrangement.
+map host sit outside `WorkspaceTabs`. The pinned TF view and analysis views sit
+inside it. The application code in `src/app/` separates these responsibilities.
+
+- `ProjectSession` owns the survey, responses, history and saved-state comparison.
+- `StationNavigator` maintains the station table, selection and coordinates.
+- `WorkspaceController` creates views, switches the shared map and ribbon
+  context, and restores the tab arrangement.
+- `MainWindowRibbon.cpp` groups shared actions into permanent and TF pages.
+
+`SurveyHistory` records mask changes, station changes and removed periods
+individually. Interpolated imports also restore their source and audit. Terrain
+edits share the raster and record changed elevations and display settings.
+`AutoMaskJob` works from an immutable snapshot. The UI cancels pending work
+and rejects obsolete results when the survey or selection changes.
+
+Profile controls, map interaction, sections, strike diagrams, and export
+are in `src/ui/analysis/profile/`. The profile uses the shared survey map
+while on screen and creates a separate plot only for PDF rendering.
 
 ## Adding or changing an analysis
 
@@ -76,7 +91,7 @@ first during shutdown.
 
 `addToolGroup` moves controls into view-owned ribbon pages. The ribbon borrows
 these pages while the tab is active; it does not become their lifetime owner.
-Use `control<T>` to locate editors or maps that have been reparented, and
+Pass explicit labels and editors to `addToolGroup`. Use `control<T>` to locate editors or maps that have been reparented, and
 `setToolVisible` to show or hide an editor together with its label.
 
 ## Saved state and checks
@@ -84,7 +99,9 @@ Use `control<T>` to locate editors or maps that have been reparented, and
 `src/app/ProjectFile.cpp` reads and writes the binary `.mtd` archive. Preserve
 field order and Boost object boundaries when adding a version. Only unmarked
 files use the legacy survey-first layout. The workspace JSON uses its own
-schema version inside the archive.
+schema version inside the archive. Format 11 stores independent scalar
+uncertainties. The Boost class versions for station and survey data govern
+how older archives recover those errors.
 
 `src/ui/workspace/WorkspaceState.cpp` implements the common state format for editors, plot
 ranges, splitters, internal tabs, and list/tree checkboxes. Keep widget object
@@ -95,8 +112,10 @@ state, such as profile vertices, remains in the derived view.
 
 Run the full CTest suite after changing workspace lifecycle or ownership.
 `command_ribbon_test` covers dirty refresh, coordinate changes, deferred zoom,
-selection restoration, and shared-map lifetime. `response_plot_test` exercises
-the integrated tab, station, map, masking, and project-save workflows. Profile,
+selection restoration, command search and shared-map lifetime. The suites in
+`tests/workflows/` cover project saving, navigation, response plots, linked
+masks, TF view, fit statistics, period maps and reports. The optional
+`manual_response_run` target is excluded from automated builds and tests. Profile,
 survey-workflow, and auto-mask tests cover the individual analyses.
 From `build/Release`, run
 `ctest -C Release -R "period_resampling|edi_import_interpolation|group_mask"`

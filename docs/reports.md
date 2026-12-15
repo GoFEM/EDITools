@@ -7,7 +7,7 @@
 
 ## Current plot image
 
-Use **Export → Active view PNG** to save a PNG of the active view. The TF view image includes
+Use **Export → Image PNG** to save a PNG of the active view. The TF view image includes
 the station heading, two impedance columns, induction arrows and phase-tensor ellipses. The
 image includes the current zoom, ribbon colors and sizes, component visibility, masks, error bars and
 calculated response overlays. This exports the displayed layout without
@@ -23,7 +23,7 @@ response fit statistics. Each station page places resistivity, phase, tipper and
 phase-tensor plots beside a map highlighting that station. Station tippers can
 be exported as lines or arrows; masked samples interrupt observation lines.
 PDF station pages use a four-plot layout and scalar PT components. To save the
-main TF layout, select TF view and choose **Export → Active view PNG**.
+main TF layout, select TF view and choose **Export → Image PNG**.
 
 Local project paths are omitted from the report. Response labels use only the
 filename, without directories or machine names.
@@ -59,9 +59,11 @@ Counts use all components regardless of the plot visibility option.
 
 Choose all stations or enabled stations, an optional loaded response overlay,
 error bars, and whether to include only the currently visible components.
-GoFEM and native inversion responses use the same report rendering. nRMS uses
-observed errors and all matched, enabled scalar data, independently of plot
-visibility. Fixed XY/YX resistivity and phase ranges from **TF appearance → Axis ranges**
+GoFEM and native inversion responses use the same report rendering. The report uses
+response errors for nRMS and prints the number of matched scalar rows. Only
+explicitly supplied response rows with enabled observations and usable errors
+contribute. Hiding a plotted component does not change the calculation.
+Use **Analysis → Fit statistics / RMS** to compare using observed errors. Fixed XY/YX resistivity and phase ranges from **TF appearance → Axis ranges**
 are retained on every station page, including response overlays and empty panels.
 The PDF uses one axis per quantity, so separate XX/YY ranges and the TF view's
 colors, glyph sizes and ellipse colormap apply only to the on-screen view and

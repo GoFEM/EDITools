@@ -8,7 +8,7 @@
 
 ## Topography
 
-Open **TF tools → Topography**, or **Topography…** beside the station map.
+Open **Map → Topography**.
 Load one or more single-band **GeoTIFFs**, or choose **Copernicus GLO-30** or
 **USGS 3DEP** and click **Download**. Downloads occur only on request. The default
 area covers the survey plus a 5 km margin; change the margin and click
@@ -68,7 +68,7 @@ text included in exports.
 
 ## UTM and survey origin
 
-Use **TF tools → UTM / origin** to project the loaded
+Use **Map → UTM / origin** to project the loaded
 station locations using WGS84. The default zone and hemisphere come from the
 midpoint of the geographic survey extent, using the shortest longitude arc
 across the date line. Existing choices are retained when reopening the dialog.
@@ -101,7 +101,7 @@ saved with the project. All stations, including disabled ones, define the
 center; changing masks does not move the origin. Original latitude/longitude
 are retained. Use the **Map coordinates: Lat/Lon / UTM** switch below the map
 to change the view without changing export coordinates or the saved UTM origin.
-Station selection and map labels follow the selected view. **TF tools → Geographic** is a shortcut to the geographic view.
+Station selection and map labels follow the selected view. **Map → Latitude / longitude** is a shortcut to the geographic view.
 Elevations and response tensors are unchanged by this
 coordinate operation. Projection uses [PROJ](https://proj.org/en/stable/development/quickstart.html).
 
@@ -146,6 +146,17 @@ in Hz, one number per line, with no header. It contains only frequencies for
 which observations were actually exported. Native output `survey.data` has
 companions `survey.recvs` and `survey.freqs`; GoFEM output retains its appended
 companion naming, `<output>.recvs` and `<output>.freqs`.
+
+Before replacing files, EDITools lists every existing output for confirmation.
+The observations and companions are staged together in the destination
+directory. If a replacement fails, EDITools tries to restore the previous
+files and reports the recovery directory if any restoration fails. This
+protects against write errors during export. A power loss can still interrupt
+a multi-file replacement.
+
+An export with no aliases stops if a previous `.names.csv` exists for that
+output. Choose another filename or move the old mapping with its original
+export before retrying. EDITools leaves the mapping untouched.
 
 After building, run `ctest -C Release --output-on-failure` from `build/Release`
 to check file formats, coordinates and GUI workflows.

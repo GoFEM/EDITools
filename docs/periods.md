@@ -2,7 +2,7 @@
 
 [Guide contents](README.md) · [← Survey reports](reports.md) · [Coordinates, topography and data export →](coordinates-export.md)
 
-Open **Edit → Layout / resample** to inspect station periods on a logarithmic
+Open **Edit → Resample** to inspect station periods on a logarithmic
 axis. **Period tools** contains the grid, interpolation and output controls.
 Choose an impedance, tipper or phase-tensor component to see its source samples,
 masks and gaps. The component filter affects the preview only. Creating a

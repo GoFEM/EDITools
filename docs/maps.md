@@ -10,10 +10,10 @@
 ## Station, induction-vector and phase-tensor maps
 
 Use **Station names** below the small station map to show or hide its labels.
-The same option is available under **TF tools → Station names** and is saved
+The same option is available under **Map → Station names** and is saved
 with the project. New sessions start with names hidden.
 
-Click **Maps…** beside that checkbox, or **Views → PT / induction**, to open a map tab. Its map uses the shared map area at the left, and the tab
+Click **Maps…** beside that checkbox, or **Analysis → PT / induction**, to open a map tab. Its map uses the shared map area at the left, and the tab
 shows each station’s numerical values. Choose **Observed data** or a loaded
 computed response, then select a **Period (s)**; **Previous** and **Next** step
 through available periods. Layer checkboxes in the ribbon independently control
@@ -89,7 +89,9 @@ boundaries, and rivers/lakes to station maps, RMS maps and period maps. Each lay
 has one checkbox. Report export has the same menu and applies its choices to all
 maps in the PDF. Its initial selection follows the main station map.
 Period maps inherit the main map's layer and station-name choices when first
-opened; their **Map layers…** menu then controls backgrounds independently.
+opened. Their **Map layers…** menu then controls backgrounds independently.
+The project saves the offline survey layers. Online tiles on the survey map
+must be enabled explicitly when you reopen a project.
 
 Portable packages include Natural Earth coastlines, country and state/province
 boundaries, rivers and lakes in `share/natural-earth` (about 8 MB). They work

@@ -12,7 +12,7 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 ## Working with a survey
 
-- [Review transfer functions](docs/getting-started.md#transfer-function-view) alongside a sortable station table and a shared map. Open named analysis tabs and adjust the active view from the ribbon.
+- [Review transfer functions](docs/getting-started.md#transfer-function-view) alongside a sortable station table and a shared map. Open named analysis tabs and adjust the active view from the [ribbon](docs/getting-started.md#command-ribbon). Press **Ctrl+K** to find a command or setting.
 - [Edit and mask data](docs/editing.md) with paired XY/XX and YX/YY edits, optional impedance and phase-tensor links, automatic previews and undo.
 - [Compare responses](docs/analysis.md), inspect neighbouring stations and review RMS residuals.
 - [Map phase tensors and induction arrows](docs/maps.md) over geographic layers or downloaded terrain.
@@ -45,7 +45,7 @@ style selected automatically. The package includes the style plugins. Keep the
 - GDAL >= 3.7 (GeoTIFF input, raster reprojection and export)
 
 Command icons use [Microsoft Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)
-under the [MIT license](resources/icons/fluent/LICENSE). Only the required SVGs are bundled.
+under the [MIT license](resources/icons/fluent/LICENSE). Project-specific glyphs are in `resources/icons/tools/`.
 They follow the application palette and require no additional UI framework.
 
 ## Building
