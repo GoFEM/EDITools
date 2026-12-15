@@ -170,11 +170,6 @@
     "sha256": "09ab348e69bf73c8218c0ca8ef983b2ee1e808aef318af0871b022e66f67da06"
   },
   {
-    "file": "arrow-trending-lines.svg",
-    "source": "https://github.com/microsoft/fluentui-system-icons/blob/main/assets/Arrow%20Trending%20Lines/SVG/ic_fluent_arrow_trending_lines_20_regular.svg",
-    "sha256": "7c821f7aa9065a0dc7347e3c74fcb0fcc02a6511667729c6ebbf19b4c2072dbc"
-  },
-  {
     "file": "info.svg",
     "source": "https://github.com/microsoft/fluentui-system-icons/blob/main/assets/Info/SVG/ic_fluent_info_20_regular.svg",
     "sha256": "498bc2a24fb99480e7565b502467a4cc8e967b41b0c374c1283a68fc0da73b7a"

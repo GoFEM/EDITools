@@ -96,11 +96,6 @@ void TipperPlot::set_arrow_mode(bool on)
   update_axis_style();
 }
 
-bool TipperPlot::arrow_mode() const
-{
-  return m_arrowMode;
-}
-
 void TipperPlot::set_view_style(const TFViewStyle &style)
 {
   const double scale = style.arrowScale / m_viewStyle.arrowScale;

@@ -22,35 +22,31 @@
 
 #include "qcustomplot.h"
 
-#include "core/MTSurveyData.h"
-
+#include <array>
+#include <vector>
 #include <string>
 
 class MapPlot
 {
 public:
-  MapPlot(QCustomPlot* plot, QWidget *parent);
+  explicit MapPlot(QCustomPlot *plot);
 
-  void set_data(const std::vector<std::array<double, 3>> &locations);
   void set_data(const std::vector<std::array<double, 3>> &locations,
                 const std::vector<std::string> &names);
+  const auto &locations() const { return m_locations; }
   void set_selected_points(const std::vector<std::array<double, 3>> &locations);
   void set_station_names_visible(bool on);
   void set_coordinate_labels(bool utm, bool centered);
-  void get_point_value(const unsigned idx, double &key, double &value) const;
   std::string station_name(unsigned idx) const;
 
 private:
-  void set_layout();
   void update_station_labels();
 
-private:
   QCustomPlot *m_plot;
-  QWidget *m_parent;
   std::vector<std::array<double, 3>> m_locations;
   std::vector<std::string> m_names;
   std::vector<QCPItemText*> m_stationLabels;
-  bool m_stationNamesVisible;
+  bool m_stationNamesVisible = false;
   bool m_utm = false;
 };
 

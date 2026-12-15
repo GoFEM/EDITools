@@ -4,9 +4,6 @@
 #include "ui/analysis/FitStatisticsWindow.h"
 #include <QJsonArray>
 #include "ui/ToolTips.h"
-#include <QDialogButtonBox>
-#include <QDoubleValidator>
-#include <QLineEdit>
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -45,12 +42,11 @@ void target(QCustomPlot *plot)
   line->point2->setCoords(1., 1.);
   line->setPen(QPen(QColor("#808080"), 1, Qt::DotLine));
 }
-void finish(QCustomPlot *plot, bool zero = true)
+void rescale(QCustomPlot *plot)
 {
   plot->rescaleAxes();
   const double upper = std::max(1.1, plot->yAxis->range().upper * 1.1);
-  if(zero) plot->yAxis->setRange(0., upper);
-  plot->replot();
+  plot->yAxis->setRange(0., upper);
 }
 QString shortName(const QString &path)
 {
@@ -86,7 +82,6 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   auto *pdf = new QPushButton(tr("Save PDF…"), this);
   pdf->setObjectName("fitSavePdf");
   controls->addWidget(pdf);
-  layout->addLayout(controls);
   auto *splitter = new QSplitter(this);
   layout->addWidget(splitter, 1);
   auto *left = new QWidget(splitter);
@@ -132,35 +127,30 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   stations = makePlot("fitStations", tr("Misfit by station"), tr("Station, north to south"), "nRMS");
   stationLayout->addWidget(stations);
   tabs->addTab(stationTab, tr("Stations"));
-  auto *spatial = new QWidget(tabs);
-  auto *spatialGrid = new QGridLayout(spatial);
-  detailA = new QComboBox(spatial); detailA->setObjectName("fitDetailA");
-  detailB = new QComboBox(spatial); detailB->setObjectName("fitDetailB");
-  spatialGrid->addWidget(detailA, 0, 0); spatialGrid->addWidget(detailB, 0, 1);
-  auto *colorControls = new QWidget(spatial);
-  auto *colorLayout = new QGridLayout(colorControls);
-  colorLayout->setContentsMargins(0, 0, 0, 0);
-  colorMap = new QComboBox(colorControls);
+  detailA = new QComboBox(this); detailA->setObjectName("fitDetailA");
+  detailB = new QComboBox(this); detailB->setObjectName("fitDetailB");
+  auto *colorLayout = new QGridLayout;
+  colorMap = new QComboBox(this);
   colorMap->setObjectName("fitColorMap");
   colorMap->addItems(PlotColorMaps::names());
-  colorLayout->addWidget(ToolTips::label(colorMap, tr("Colormap:"), tr("Choose two checked responses above to compare. Both panels share color limits. Auto fits the checked responses; manual limits clip to the endpoint colors. Grey means no matching observations.")), 0, 0);
+  colorLayout->addWidget(ToolTips::label(colorMap, tr("Colormap:"), tr("Choose two checked responses in Fit tools to compare. Both panels share color limits. Auto fits the checked responses; manual limits clip to the endpoint colors. Grey means no matching observations.")), 0, 0);
   colorLayout->addWidget(colorMap, 0, 1);
-  reverseColors = new QCheckBox(tr("Reverse"), colorControls);
+  reverseColors = new QCheckBox(tr("Reverse"), this);
   reverseColors->setObjectName("fitReverseColors");
   colorLayout->addWidget(reverseColors, 0, 2);
-  stationNames = new QCheckBox(tr("Station names"), colorControls);
+  stationNames = new QCheckBox(tr("Station names"), this);
   stationNames->setObjectName("fitStationNames");
   stationNames->setChecked(true);
   colorLayout->addWidget(stationNames, 0, 3);
   auto addLimits = [&](int row, const QString &title, const QString &prefix, ColorLimits &limits) {
-    colorLayout->addWidget(new QLabel(title, colorControls), row, 0);
-    limits.automatic = new QCheckBox(tr("Auto"), colorControls);
+    colorLayout->addWidget(new QLabel(title, this), row, 0);
+    limits.automatic = new QCheckBox(tr("Auto"), this);
     limits.automatic->setObjectName(prefix + "Auto");
     limits.automatic->setChecked(true);
     ToolTips::set(limits.automatic, tr("Fit both panels to the checked responses. Turn off to set shared color limits."));
     colorLayout->addWidget(limits.automatic, row, 1);
-    limits.minimum = new QDoubleSpinBox(colorControls);
-    limits.maximum = new QDoubleSpinBox(colorControls);
+    limits.minimum = new QDoubleSpinBox(this);
+    limits.maximum = new QDoubleSpinBox(this);
     limits.minimum->setObjectName(prefix + "Min");
     limits.maximum->setObjectName(prefix + "Max");
     for(auto *spin: {limits.minimum, limits.maximum}) {
@@ -174,9 +164,9 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
     limits.minimum->setMaximum(1e12 - .001);
     limits.maximum->setMinimum(.001);
     limits.maximum->setValue(1.);
-    colorLayout->addWidget(new QLabel(tr("Min:"), colorControls), row, 2);
+    colorLayout->addWidget(new QLabel(tr("Min:"), this), row, 2);
     colorLayout->addWidget(limits.minimum, row, 3);
-    colorLayout->addWidget(new QLabel(tr("Max:"), colorControls), row, 4);
+    colorLayout->addWidget(new QLabel(tr("Max:"), this), row, 4);
     colorLayout->addWidget(limits.maximum, row, 5);
     const auto fields = limits;
     connect(limits.automatic, &QCheckBox::toggled, this, [this, fields](bool automatic) {
@@ -200,8 +190,6 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   };
   addLimits(1, tr("Map nRMS:"), "fitMapRange", mapLimits);
   addLimits(2, tr("Heatmap nRMS:"), "fitHeatRange", heatLimits);
-  colorLayout->setColumnStretch(6, 1);
-  spatialGrid->addWidget(colorControls, 1, 0, 1, 2);
   mapA = makePlot("fitMapA", tr("Station nRMS"), "", "");
   mapB = makePlot("fitMapB", tr("Station nRMS"), "", "");
   backgroundA = new MapBackground(mapA); backgroundB = new MapBackground(mapB);
@@ -223,20 +211,22 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
       else
         plot->xAxis->setScaleRatio(plot->yAxis);
     });
-  auto *spatialTabs = new QTabWidget(spatial);
-  spatialTabs->setObjectName("fitSpatialTabs");
-  auto *maps = new QWidget(spatialTabs);
-  auto *mapLayout = new QHBoxLayout(maps);
-  mapLayout->addWidget(mapA); mapLayout->addWidget(mapB);
-  if(!central) spatialTabs->addTab(maps, tr("Station maps"));
-  else { setCentralMaps({mapA, mapB}, {tr("Response A"), tr("Response B")}, tr("Fit appearance")); maps->hide(); }
-  auto *heatmaps = new QWidget(spatialTabs);
+  auto *heatmaps = new QWidget(tabs);
   auto *heatLayout = new QHBoxLayout(heatmaps);
   heatLayout->addWidget(heatA); heatLayout->addWidget(heatB);
-  spatialTabs->addTab(heatmaps, tr("Station / period heatmaps"));
-  spatialGrid->addWidget(spatialTabs, 2, 0, 1, 2);
-  spatialGrid->setRowStretch(2, 1);
-  tabs->addTab(spatial, tr("Maps and heatmaps"));
+  if (central) {
+    setCentralMaps({mapA, mapB}, {tr("Response A"), tr("Response B")}, tr("Fit appearance"));
+    tabs->addTab(heatmaps, tr("Maps and heatmaps"));
+  } else {
+    auto *spatialTabs = new QTabWidget(tabs);
+    spatialTabs->setObjectName("fitSpatialTabs");
+    auto *maps = new QWidget(spatialTabs);
+    auto *mapLayout = new QHBoxLayout(maps);
+    mapLayout->addWidget(mapA); mapLayout->addWidget(mapB);
+    spatialTabs->addTab(maps, tr("Station maps"));
+    spatialTabs->addTab(heatmaps, tr("Station / period heatmaps"));
+    tabs->addTab(spatialTabs, tr("Maps and heatmaps"));
+  }
   splitter->setSizes({340, 1100});
   summary = new QLabel(this);
   summary->setObjectName("fitSummary");
@@ -255,9 +245,7 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   connect(stationNames, &QCheckBox::toggled, this, [this] { updateDetails(); });
   addToolGroup(tr("Fit tools"), tr("Data and output"), controls);
   addToolGroup(tr("Fit appearance"), tr("Spatial colors"), colorLayout);
-  spatialGrid->removeWidget(colorControls); delete colorControls;
   auto *details = new QHBoxLayout;
-  spatialGrid->removeWidget(detailA); spatialGrid->removeWidget(detailB);
   details->addWidget(new QLabel(tr("Left:"), this)); details->addWidget(detailA);
   details->addWidget(new QLabel(tr("Right:"), this)); details->addWidget(detailB);
   addToolGroup(tr("Fit tools"), tr("Spatial comparison"), details);
@@ -434,15 +422,12 @@ void FitStatisticsWindow::updatePlots()
   components->xAxis->setTicker(componentTicks);
   stations->xAxis->setTicker(stationTicks); stations->xAxis->setTickLabelRotation(75);
   stations->xAxis->setTickLabelFont(QFont(font().family(), 8));
-  for(auto *plot: {overall, periods, components, stations}) { target(plot); finish(plot); }
-  finish(histogram);
+  for(auto *plot: {overall, periods, components, stations}) { target(plot); rescale(plot); }
+  rescale(histogram);
   components->xAxis->setRange(-.5, std::max(.5, double(componentNames.size()) - .5));
-  components->replot();
   const auto periodRange = periods->xAxis->range();
   periods->xAxis->setRange(periodRange.lower / 1.1, periodRange.upper * 1.1);
-  periods->replot();
   overall->xAxis->setRange(-.5, std::max(.5, double(responses.size()) - .5));
-  overall->replot();
   applyAxisRanges();
   for(auto *combo: {detailA, detailB}) {
     const auto previous = combo->currentData().toString();

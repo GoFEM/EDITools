@@ -35,8 +35,7 @@ Extent extent(const std::vector<std::array<double, 3>> &points) {
   Extent result{0., 0., 90., -90.};
   std::vector<double> longitudes;
   for (const auto &p : points) {
-    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) || p[0] < -80. || p[0] > 84. ||
-        p[1] < -180. || p[1] > 180.)
+    if (!SurveyCoordinates::validForUTM(p))
       throw std::runtime_error("UTM needs finite station coordinates between 80°S and 84°N.");
     longitudes.push_back(p[1] < 0. ? p[1] + 360. : p[1]);
     result.south = std::min(result.south, p[0]);

@@ -52,7 +52,9 @@
 
 ### [Period layout and resampling](periods.md)
 
-- [Period layout and resampling](periods.md#period-layout-and-resampling)
+- [Grid and coverage](periods.md#grid-and-coverage)
+- [Interpolation rules](periods.md#interpolation-rules)
+- [Creating a survey](periods.md#creating-a-survey)
 
 ### [Coordinates, topography and data export](coordinates-export.md)
 

@@ -5,15 +5,21 @@
 #include <cmath>
 #include <iomanip>
 #include <locale>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 
+bool SurveyCoordinates::validForUTM(const std::array<double, 3> &p)
+{
+  return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) &&
+         p[0] >= -80. && p[0] <= 84. && p[1] >= -180. && p[1] <= 180.;
+}
+
 namespace {
 void validate(const std::array<double, 3> &p)
 {
-  if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) ||
-     p[0] < -80 || p[0] > 84 || p[1] < -180 || p[1] > 180)
+  if(!SurveyCoordinates::validForUTM(p))
     throw std::runtime_error("UTM conversion needs finite latitude (-80 to 84 degrees), longitude (-180 to 180 degrees) and elevation.");
 }
 }
@@ -29,7 +35,7 @@ SurveyCoordinates SurveyCoordinates::suggested(const std::vector<std::array<doub
 }
 
 std::vector<std::array<double, 3>> SurveyCoordinates::transform(
-    const std::vector<std::array<double, 3>> &points) const
+    const std::vector<std::array<double, 3>> &points, InvalidPosition invalid) const
 {
   if(!utm) return points;
   if(zone < 1 || zone > 60 || !std::isfinite(origin_easting) || !std::isfinite(origin_northing))
@@ -42,12 +48,21 @@ std::vector<std::array<double, 3>> SurveyCoordinates::transform(
   const double radians = std::acos(-1.) / 180.;
   std::vector<std::array<double, 3>> result;
   result.reserve(points.size());
+  constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
   for(const auto &p: points) {
-    validate(p);
+    if(!validForUTM(p)) {
+      if(invalid == InvalidPosition::Reject) validate(p);
+      result.push_back({missing, missing, p[2]});
+      continue;
+    }
     proj_errno_reset(projection.get());
     const auto converted = proj_trans(projection.get(), PJ_FWD, proj_coord(p[1]*radians, p[0]*radians, p[2], 0));
-    if(proj_errno(projection.get()) || !std::isfinite(converted.xy.x) || !std::isfinite(converted.xy.y))
-      throw std::runtime_error("A station cannot be projected into the selected UTM zone.");
+    if(proj_errno(projection.get()) || !std::isfinite(converted.xy.x) || !std::isfinite(converted.xy.y)) {
+      if(invalid == InvalidPosition::Reject)
+        throw std::runtime_error("A station cannot be projected into the selected UTM zone.");
+      result.push_back({missing, missing, p[2]});
+      continue;
+    }
     // Existing maps and receiver writers expect North/East order. Elevation
     // is preserved; the native MT exporter changes elevation to positive-down z.
     result.push_back({{converted.xy.y-origin_northing, converted.xy.x-origin_easting, p[2]}});

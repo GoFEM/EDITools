@@ -295,6 +295,30 @@ void resistivity_phase_contract()
     check(row.type == RhoZyx || row.type == PhsZyx, "Masked xy observation exported");
 }
 
+void response_detection()
+{
+  const std::string text = "# header\n\n113 2 Plane_wave S01 .4 .02\n114 2 Plane_wave S01 .1 .03";
+  std::istringstream input(text);
+  const auto rows = MTResponseData::read(input);
+  check(rows.size() == 2 && rows[0].type == RealZxy && rows[1].type == ImagZxy &&
+        rows[0].frequency == 2. && rows[0].receiver == "S01", "Numeric GoFEM type mistaken for frequency");
+  std::istringstream native("113 2 impedance_xy real .4 .02");
+  const auto nativeRows = MTResponseData::read(native);
+  check(nativeRows.size() == 1 && nativeRows[0].frequency == 113. && nativeRows[0].receiver == "2",
+        "Numeric native receiver mistaken for frequency");
+  std::istringstream offset("skip\n133 2 PW S01 0 .01");
+  offset.seekg(5);
+  check(MTResponseData::read(offset).front().type == RealTzx, "Detection ignored initial stream position");
+  struct Pipe : std::stringbuf {
+    using std::stringbuf::stringbuf;
+    pos_type seekoff(off_type, std::ios_base::seekdir, std::ios_base::openmode) override { return pos_type(-1); }
+  } buffer(text);
+  std::istream pipe(&buffer);
+  check(MTResponseData::read(pipe).size() == 2, "Non-seekable input lost rows");
+  std::istringstream malformed("# header\n\n113x 2 Plane_wave S01 .4 .02\n");
+  rejects([&] { MTResponseData::read(malformed); }, "GoFEM line 3");
+}
+
 void response_import()
 {
   auto rows = example();
@@ -389,6 +413,12 @@ void station_initialization()
   double value, error;
   rejects([&] { s.set_data(1., {RealZxy, ImagZxy}, {.3}, {.01, .01}); }, "same length");
   check(s.scalar_value(RealZxy, 0, value, error), "Rejected update changed station"); near(value, .002);
+  s.set_error_floor(.1);
+  s.set_data(1., {PTxy}, {.2}, {.03});
+  check(s.scalar_value(RealTzx, 0, value, error), "Lost tipper after setting tensor");
+  near(error, .1);
+  check(s.scalar_value(RealZxy, 0, value, error), "Lost impedance after setting tensor");
+  near(error, std::hypot(.002, .002) * .1);
   s.set_active(false); s.set_data_mask(RealTzx, 1., false);
   s.set_size(3, true); s.set_frequencies({1., 2., 3.});
   check(s.active() && s.tipper_mask()[0].size() == 3 && s.tipper_mask()[0][2], "Reinitialization left stale masks or sizes");
@@ -404,7 +434,7 @@ int main(int argc, char **argv)
     format_roundtrip(); invalid_format(); precision_and_comments(); coordinates();
     frequencies_and_distortion(); station_export(); masks_and_missing(); halfspace_and_selection_validation();
     resistivity_phase_contract();
-    response_import(); response_rms(); station_initialization();
+    response_detection(); response_import(); response_rms(); station_initialization();
     if(argc == 2) {
       const auto output = encode(example(), receivers, "Specification example in local Cartesian model coordinates");
       std::ofstream(std::string(argv[1]) + ".data") << output.data_text;

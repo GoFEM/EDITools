@@ -29,5 +29,8 @@ target_compile_definitions(native_mt_test PRIVATE NATIVE_MT_TEST_DATA="${CMAKE_C
 editools_add_test(native_mt_dialog_test native_mt_dialog editools_ui 20)
 editools_add_test(profile_test profile editools_ui 60)
 editools_add_test(osm_test osm_basemap editools_ui 30)
-editools_add_test(response_plot_test response_plots editools_ui 60
-  period_resampling_test.cpp edi_import_interpolation_test.cpp group_mask_test.cpp)
+editools_add_test(response_plot_test response_plots editools_ui 60)
+editools_add_test(period_resampling_test period_resampling editools_ui 60 ui_test_main.cpp)
+editools_add_test(edi_import_interpolation_test edi_import_interpolation editools_ui 60 ui_test_main.cpp)
+editools_add_test(group_mask_test group_mask editools_ui 60 ui_test_main.cpp)
+editools_add_test(project_file_test project_file editools_ui 30 ui_test_main.cpp)

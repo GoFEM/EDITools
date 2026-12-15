@@ -31,7 +31,6 @@ public:
   void set_predicted_data(const MTStationData &data, bool rescaleAxes = false);
   void clear_observed_data() override;
   void set_arrow_mode(bool on);
-  bool arrow_mode() const;
   void set_view_style(const TFViewStyle &style) override;
 
 private:

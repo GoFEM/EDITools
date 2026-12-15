@@ -196,11 +196,14 @@ void workspaceLifecycle()
 
   auto *list = new QListWidget(view.get()); list->setObjectName("stations");
   auto *site = new QListWidgetItem("Displayed name", list);
+  auto *plain = new QListWidgetItem("Plain text", list);
   site->setData(Qt::UserRole, "station-id"); site->setCheckState(Qt::Checked);
   auto *tree = new QTreeWidget(view.get()); tree->setObjectName("responses");
   auto *response = new QTreeWidgetItem(tree, {"Response"});
   response->setData(0, Qt::UserRole, "response-id"); response->setCheckState(0, Qt::Checked);
   const auto saved = view->saveViewState();
+  check(!saved["selections"].toObject()["stations"].toObject().contains("Plain text"),
+        "Plain list rows should not be saved as checkboxes");
   site->setCheckState(Qt::Unchecked); site->setText("Renamed display label");
   response->setCheckState(0, Qt::Unchecked);
   int changes = 0;
@@ -209,6 +212,8 @@ void workspaceLifecycle()
   view->restoreViewState(saved);
   check(site->checkState() == Qt::Checked && response->checkState(0) == Qt::Checked && changes == 0,
         "Restoring view selections lost stable identities or emitted editing signals");
+  view->restoreViewState({{"selections", QJsonObject{{"stations", QJsonObject{{"Plain text", false}}}}}});
+  check(!plain->data(Qt::CheckStateRole).isValid(), "Old projects added a checkbox to a plain list row");
   view.reset();
   check(map.isNull(), "Closing a view did not release its reparented map");
 }
@@ -262,6 +267,8 @@ void integration()
   check(control<QAction>(window, "actionLoad_EDI")->isEnabled(), "Import available without survey");
   check(!control<QAction>(window, "actionLoad_EDI")->icon().isNull(), "Import has a command icon");
   check(!control<QAction>(window, "actionSave_project")->isEnabled(), "Save needs survey");
+  check(!control<QAction>(window, "actionNew_view")->isEnabled(), "New view needs survey");
+  check(!control<QAction>(window, "actionView_png")->isEnabled(), "PNG export needs survey");
   check(!control<QAction>(window, "actionImpedance_validity")->isEnabled(), "Analysis needs survey");
   check(!control<QAction>(window, "actionUndo")->isEnabled(), "Empty history disables undo");
   check(control<QAction>(window, "actionSave_as_PDF")->text() == "Save plot image…", "Image export correctly labelled");

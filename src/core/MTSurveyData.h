@@ -63,7 +63,6 @@ public:
   const std::vector<MTResponseData::Scalar> &response_observations() const { return m_response_observations; }
 
   std::vector<std::array<double, 3>> get_stations_locations() const;
-  std::vector<std::array<double, 3>> get_stations_locations(const std::vector<std::string> &names) const;
   std::vector<std::array<double, 3>> geographic_locations() const;
   const SurveyCoordinates &coordinates() const { return m_coordinates; }
   void set_coordinates(const SurveyCoordinates &coordinates);
@@ -74,7 +73,6 @@ public:
   std::string closest_station_name(const double &lat, const double &lon) const;
 
   void set_active_flag(const std::string &name, const bool flag);
-  void set_active_flag(const std::string &name, RealDataType type, const bool flag);
   bool is_active(const std::string &name) const;
 
   // Decimates data w.r.t. periods, i.e. keep every second period

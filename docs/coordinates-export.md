@@ -107,7 +107,7 @@ coordinate operation. Projection uses [PROJ](https://proj.org/en/stable/developm
 
 ## Data export
 
-**Survey → Native MT** exports selected observations and periods
+**Export → Native MT** exports selected observations and periods
 to native data, receiver and frequency files. It uses the survey's UTM coordinates,
 automatically choosing an uncentered WGS84/UTM projection if none has been applied. The native receiver
 file uses `x = northing`, `y = easting`, `z = -elevation` (metres).
@@ -147,8 +147,8 @@ which observations were actually exported. Native output `survey.data` has
 companions `survey.recvs` and `survey.freqs`; GoFEM output retains its appended
 companion naming, `<output>.recvs` and `<output>.freqs`.
 
-Run the format, coordinate and GUI workflow tests after building with
-`ctest --test-dir build/Release --output-on-failure`.
+After building, run `ctest -C Release --output-on-failure` from `build/Release`
+to check file formats, coordinates and GUI workflows.
 
 ---
 

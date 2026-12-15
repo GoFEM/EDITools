@@ -6,9 +6,9 @@
 
 NativeMT::Export SurveyExport::prepare(const MTSurveyData &survey, NativeMT::Options options, Format format) {
   std::vector<std::array<double, 3>> valid;
-  for (const auto &p : survey.geographic_locations())
-    if (std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) && p[0] >= -80. && p[0] <= 84. &&
-        std::abs(p[1]) <= 180.)
+  const auto geographic = survey.geographic_locations();
+  for (const auto &p : geographic)
+    if (SurveyCoordinates::validForUTM(p))
       valid.push_back(p);
   const auto coordinates =
       survey.coordinates().utm ? survey.coordinates() : SurveyCoordinates::suggested(valid);
@@ -19,17 +19,18 @@ NativeMT::Export SurveyExport::prepare(const MTSurveyData &survey, NativeMT::Opt
                                          "elevation = 0; source datum retained."
                                        : "\nVertical coordinate = elevation (m, positive up); origin "
                                          "elevation = 0; source datum retained.");
+  // Keep the receiver index even for missing positions. NativeMT::prepare
+  // rejects non-finite coordinates for any station contributing observations.
+  const auto locations = coordinates.transform(geographic, SurveyCoordinates::InvalidPosition::MarkMissing);
   std::vector<const MTStationData *> stations;
-  for (const auto &name : survey.get_stations_names()) {
+  const auto names = survey.get_stations_names();
+  for (size_t i = 0; i < names.size(); ++i) {
+    const auto &name = names[i];
     const auto &station = survey.get_station_data(name);
     stations.push_back(&station);
     if (!station.active())
       continue;
-    std::array<double, 3> p{{NAN, NAN, NAN}};
-    try {
-      p = coordinates.transform({station.position()}).front();
-    } catch (const std::exception &) {
-    }
+    auto p = locations.at(i);
     if (format == Format::Native)
       p[2] = -p[2];
     options.receivers[name] = p;

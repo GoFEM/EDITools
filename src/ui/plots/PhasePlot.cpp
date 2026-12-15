@@ -19,11 +19,6 @@
 
 #include "ui/plots/PhasePlot.h"
 
-namespace
-{
-const double minPhaseApparentResistivity = 1e-9;
-}
-
 PhasePlot::PhasePlot(QCustomPlot *plot):
   MTDataPlot(plot), m_phaseWrap(true)
 {
@@ -41,7 +36,7 @@ void PhasePlot::set_observed_data(MTStationData &data, bool rescaleAxes)
   wrap_yx_yy_to_first_quadrant(phase);
   const auto mask = m_data->impedance_mask();
 
-  set_phase_graph_data(mask, phase, phase_err, appRes, data.frequencies());
+  set_graph_data(mask, phase, phase_err, data.frequencies(), appRes);
 
   apply_axis_ranges(rescaleAxes, true, m_phaseWrap ? QCPRange(0, 90) : QCPRange(-180, 180));
   m_plot->replot();
@@ -55,7 +50,7 @@ void PhasePlot::set_predicted_data(const MTStationData &data, bool rescaleAxes)
   data.get_apparent_resistivity(appRes, appRes_err);
   wrap_yx_yy_to_first_quadrant(phase);
 
-  set_phase_graph_responses(phase, appRes, data.frequencies());
+  set_graph_responses(phase, data.frequencies(), appRes);
 
   apply_axis_ranges(rescaleAxes, true, m_phaseWrap ? QCPRange(0, 90) : QCPRange(-180, 180));
   m_plot->replot();
@@ -80,11 +75,6 @@ void PhasePlot::set_phase_wrap(bool on)
   m_phaseWrap = on;
 }
 
-bool PhasePlot::phase_wrap() const
-{
-  return m_phaseWrap;
-}
-
 void PhasePlot::wrap_yx_yy_to_first_quadrant(std::vector<dvector> &phase) const
 {
   if(!m_phaseWrap || phase.size() < 4)
@@ -100,69 +90,5 @@ void PhasePlot::wrap_yx_yy_to_first_quadrant(std::vector<dvector> &phase) const
       else if(value >= 180.0 && value <= 270.0)
         value -= 180.0;
     }
-  }
-}
-
-void PhasePlot::set_phase_graph_data(const std::vector<std::vector<bool>> &mask,
-                                     const std::vector<dvector> &phase,
-                                     const std::vector<dvector> &phase_err,
-                                     const std::vector<dvector> &appRes,
-                                     const dvector &frequencies)
-{
-  for(unsigned i = 0; i < phase.size(); ++i)
-  {
-    QVector<double> x, y, yerr;
-    for(unsigned j = 0; j < frequencies.size(); ++j)
-    {
-      if(!mask[i][j] || appRes[i][j] <= minPhaseApparentResistivity)
-        continue;
-
-      x.push_back(1.0 / frequencies[j]);
-      y.push_back(phase[i][j]);
-      yerr.push_back(phase_err[i][j]);
-    }
-
-    m_plot->graph(i)->setData(x, y);
-    m_errorBars[i]->setData(yerr);
-  }
-
-  for(unsigned i = 0; i < phase.size(); ++i)
-  {
-    QVector<double> x, y, yerr;
-    for(unsigned j = 0; j < frequencies.size(); ++j)
-    {
-      if(mask[i][j] || appRes[i][j] <= minPhaseApparentResistivity)
-        continue;
-
-      x.push_back(1.0 / frequencies[j]);
-      y.push_back(phase[i][j]);
-      yerr.push_back(phase_err[i][j]);
-    }
-
-    m_plot->graph(i + phase.size())->setData(x, y);
-    m_errorBars[i + phase.size()]->setData(yerr);
-  }
-}
-
-void PhasePlot::set_phase_graph_responses(const std::vector<dvector> &phase,
-                                          const std::vector<dvector> &appRes,
-                                          const dvector &frequencies)
-{
-  for(unsigned i = 0; i < phase.size(); ++i)
-  {
-    QVector<double> x, y;
-    bool has_values = false;
-    for(unsigned j = 0; j < frequencies.size(); ++j)
-    {
-      x.push_back(1.0 / frequencies[j]);
-      // A native response can supply phase without a companion resistivity.
-      const bool valid = std::isfinite(phase[i][j]) &&
-        !(std::isfinite(appRes[i][j]) && appRes[i][j] <= minPhaseApparentResistivity);
-      y.push_back(valid ? phase[i][j] : std::numeric_limits<double>::quiet_NaN());
-      has_values |= valid;
-    }
-
-    if(!has_values) { x.clear(); y.clear(); }
-    m_plot->graph(i + phase.size()*2)->setData(x, y);
   }
 }

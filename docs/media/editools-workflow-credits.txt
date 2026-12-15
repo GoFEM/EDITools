@@ -10,9 +10,9 @@ Licence: Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 
 The demonstration uses a geographic subset of the published EDI archive.
-Station labels are shortened for readability. The optional NFREQ attribute
-on >FREQ headers is omitted in working copies for importer compatibility;
-the frequency count after // and all numeric measurements are retained. EDITools derives the plotted
+Station labels are shortened for readability. At recording time, working copies omitted the optional NFREQ attribute on
+>FREQ headers for compatibility with the importer. They retained the count
+after // and all measurements. Current builds also accept the original headers. EDITools derives the plotted
 quantities from the published measurements. Mask edits are demonstrated
 and undone in memory; the downloaded EDI measurements are unchanged.
 

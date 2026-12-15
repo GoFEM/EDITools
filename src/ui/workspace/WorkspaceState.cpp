@@ -44,7 +44,9 @@ QJsonObject saveSelections(const QWidget *content) {
     const auto *model = view->model();
     for (int row = 0; row < model->rowCount(); ++row) {
       const auto index = model->index(row, 0);
-      checked[selectionKey(index)] = index.data(Qt::CheckStateRole).toInt() == Qt::Checked;
+      const auto state = index.data(Qt::CheckStateRole);
+      if (state.isValid())
+        checked[selectionKey(index)] = state.toInt() == Qt::Checked;
     }
     selections[view->objectName()] = checked;
   }
@@ -60,7 +62,7 @@ void restoreSelections(QWidget *content, const QJsonObject &selections) {
     for (int row = 0; row < model->rowCount(); ++row) {
       const auto index = model->index(row, 0);
       const auto key = selectionKey(index);
-      if (checked.contains(key))
+      if (index.data(Qt::CheckStateRole).isValid() && checked.contains(key))
         model->setData(index, checked[key].toBool() ? Qt::Checked : Qt::Unchecked, Qt::CheckStateRole);
     }
   }

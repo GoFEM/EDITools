@@ -13,13 +13,11 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include <cmath>
 
-ExportNativeMTDialog::ExportNativeMTDialog(MTSurveyData &data, const QString &path, QWidget *parent)
+ExportNativeMTDialog::ExportNativeMTDialog(const MTSurveyData &data, const QString &path, QWidget *parent)
   : QDialog(parent), survey(data), directory(path)
 {
   setWindowTitle(tr("Export to MT Inversion"));
-  resize(630, 590);
   auto *layout = new QVBoxLayout(this);
   auto *selection = new QWidget(this);
   layout->addWidget(selection);
@@ -29,20 +27,7 @@ ExportNativeMTDialog::ExportNativeMTDialog(MTSurveyData &data, const QString &pa
   periods = new QListWidget(selection);
   periods->setObjectName("nativePeriods");
   periods->setSelectionMode(QAbstractItemView::MultiSelection);
-  // The legacy period list merges with an absolute tolerance. Keep exact
-  // per-station values here so native export can diagnose frequency collisions.
-  std::set<double> period_values;
-  for(const auto &name: survey.get_stations_names()) {
-    const auto &station = survey.get_station_data(name);
-    if(!station.active()) continue;
-    for(double f: station.frequencies())
-      if(std::isfinite(f) && f > 0 && std::isfinite(1. / f)) period_values.insert(1. / f);
-  }
-  for(double period: period_values) {
-    auto *item = new QListWidgetItem(QString::number(period, 'g', 17), periods);
-    item->setData(Qt::UserRole, period);
-    item->setSelected(true);
-  }
+  ExportPreview::populatePeriods(periods, survey);
   period_layout->addWidget(periods);
   auto *all_periods = new QPushButton(tr("Select all periods"));
   connect(all_periods, &QPushButton::clicked, periods, &QListWidget::selectAll);

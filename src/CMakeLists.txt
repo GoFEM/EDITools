@@ -63,6 +63,8 @@ add_library(editools_ui STATIC
   app/MainWindow.ui
   app/MainWindowView.cpp
   app/MainWindowWorkspace.cpp
+  app/ProjectFile.cpp
+  app/ProjectFile.h
   ui/FileLabels.h
   ui/SurveyReport.cpp
   ui/SurveyReport.h

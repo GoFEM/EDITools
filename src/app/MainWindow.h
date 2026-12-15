@@ -21,7 +21,6 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
-#include <QPointer>
 #include <QJsonObject>
 #include "ui/workspace/CommandRibbon.h"
 #include <QListWidgetItem>
@@ -34,7 +33,7 @@
 #include <memory>
 #include <vector>
 
-#include "core/MTSurveyData.h"
+#include "app/ProjectFile.h"
 #include "ui/maps/MapPlot.h"
 #include "ui/plots/MTDataPlot.h"
 #include "core/ImpedanceAnalysis.h"
@@ -43,9 +42,7 @@ namespace Ui {
 class MainWindow;
 }
 class MapBackground;
-class PeriodMapWindow;
 class QStackedWidget;
-class ImpedanceValidityWindow;
 class RhoPlusOverlay;
 class SurveyHistory;
 class AutoMaskWorkflow;
@@ -103,138 +100,6 @@ private slots:
 
 private:
   MapBackground *mapBackground;
-  struct PlotAxisOptions
-  {
-    bool autoscale = true;
-    double lower = 0;
-    double upper = 0;
-
-    template<class Archive>
-    void serialize(Archive & ar, const unsigned int version)
-    {
-      ar & autoscale;
-      ar & lower;
-      ar & upper;
-    }
-  };
-
-  struct PlotOptionsV6
-  {
-    bool phaseWrap = true;
-    bool showStationNames = false;
-    bool tipperArrows = false;
-    std::vector<PlotAxisOptions> axes;
-    std::array<std::array<bool, 4>, 4> componentVisible{{
-      {{true, true, true, true}}, {{true, true, true, true}},
-      {{true, true, true, true}}, {{true, true, true, true}}
-    }};
-
-    template<class Archive>
-    void serialize(Archive &ar, const unsigned int)
-    {
-      ar & phaseWrap & showStationNames & tipperArrows & axes & componentVisible;
-    }
-  };
-
-  struct PlotOptionsV7 : PlotOptionsV6
-  {
-    bool linkTensorMasks = true;
-    template<class Archive> void serialize(Archive &ar, const unsigned int version)
-    {
-      PlotOptionsV6::serialize(ar, version);
-      ar & linkTensorMasks;
-    }
-  };
-
-  struct PlotOptionsV8 : PlotOptionsV7
-  {
-    bool rhoPlus = false;
-    unsigned rhoPlusGridDensity = 12;
-    template<class Archive> void serialize(Archive &ar, const unsigned int version)
-    {
-      PlotOptionsV7::serialize(ar, version);
-      // Keep the obsolete version-8 field readable, but never use it.
-      double legacyErrorFloor=0.;
-      ar & rhoPlus & legacyErrorFloor & rhoPlusGridDensity;
-    }
-  };
-
-  struct PlotOptions : PlotOptionsV8
-  {
-    TFViewStyle style;
-    TFViewRange period;
-    std::array<TFViewRange, 2> diagonals{{{true, .1, 1000.}, {true, -180., 180.}}};
-    bool errorBars = true;
-    template<class Archive> void serialize(Archive &ar, const unsigned int version)
-    {
-      PlotOptionsV8::serialize(ar, version);
-      ar & style & period & diagonals & errorBars;
-    }
-  };
-
-  struct PlotOptionsV5
-  {
-    bool phaseWrap = true;
-    bool showStationNames = true;
-    bool tipperArrows = false;
-    std::vector<PlotAxisOptions> axes;
-    std::array<bool, 4> impedanceVisible{{true, true, true, true}};
-    std::array<bool, 4> tipperVisible{{true, true, true, true}};
-
-    template<class Archive>
-    void serialize(Archive & ar, const unsigned int version)
-    {
-      ar & phaseWrap;
-      ar & showStationNames;
-      ar & tipperArrows;
-      ar & axes;
-      ar & impedanceVisible;
-      ar & tipperVisible;
-    }
-  };
-
-  struct PlotOptionsV2
-  {
-    bool phaseWrap = true;
-    std::vector<PlotAxisOptions> axes;
-
-    template<class Archive>
-    void serialize(Archive & ar, const unsigned int version)
-    {
-      ar & phaseWrap;
-      ar & axes;
-    }
-  };
-
-  struct PlotOptionsV3
-  {
-    bool phaseWrap = true;
-    bool showStationNames = true;
-    std::vector<PlotAxisOptions> axes;
-
-    template<class Archive>
-    void serialize(Archive & ar, const unsigned int version)
-    {
-      ar & phaseWrap;
-      ar & showStationNames;
-      ar & axes;
-    }
-  };
-
-  struct PlotOptionsV4
-  {
-    bool phaseWrap = true;
-    bool showStationNames = true;
-    bool tipperArrows = false;
-    std::vector<PlotAxisOptions> axes;
-
-    template<class Archive>
-    void serialize(Archive &ar, const unsigned int)
-    {
-      ar & phaseWrap & showStationNames & tipperArrows & axes;
-    }
-  };
-
   void setupListContextMenu();
   void setupRibbon();
   void setupWorkspace();
@@ -244,9 +109,8 @@ private:
   QString currentStationName() const;
   void updateWorkspaceActions();
   void activateWorkspace();
-  void syncCentralMap();
-  void updateStationCoordinates(const SurveyCoordinates &coordinates);
-  void refreshWorkspace(QWidget *view);
+  void syncCentralMap(bool refreshCoordinates = false);
+  void updateStationCoordinates(const SurveyCoordinates &coordinates, const std::vector<std::array<double, 3>> &locations);
   QJsonObject workspaceSnapshot(QWidget *view) const;
   QJsonObject saveWorkspace() const;
   void restoreWorkspace(const QJsonObject &state);
@@ -269,8 +133,8 @@ private:
   void createResponsesList();
   void refreshAnalysisWindows();
   void rememberDirectory(const QString &path);
-  PlotOptions currentPlotOptions() const;
-  void applyPlotOptions(const PlotOptions &options);
+  ProjectFile::PlotOptions currentPlotOptions() const;
+  void applyPlotOptions(const ProjectFile::PlotOptions &options);
   void setupTransferFunctionView();
   bool syncingPeriods = false;
   TFViewRange periodRange;
@@ -287,7 +151,7 @@ private:
   void restoreSurveyView();
   std::map<std::string, MTSurveyData> mtResponses;
   std::vector<std::shared_ptr<MTDataPlot>> plotHandlers;
-  std::shared_ptr<MapPlot> mapHandler;
+  std::unique_ptr<MapPlot> mapHandler;
 
   QMenu* listContextMenu;
   QVector<QAction*> listContextActions;
@@ -307,15 +171,10 @@ private:
   QCheckBox *mapStationNames;
   QAction *linkTensorMasksAction;
   SurveyCoordinates mapCoordinates;
-  // Last-created views supply defaults for reports and global plot options.
-  // All analysis instances themselves belong to WorkspaceTabs.
-  QPointer<PeriodMapWindow> lastPeriodMap;
-  QPointer<ImpedanceValidityWindow> lastImpedanceValidity;
   AutoMaskWorkflow *autoMaskWorkflow = nullptr;
   QAction *rhoPlusAction;
   std::unique_ptr<RhoPlusOverlay> rhoPlusOverlay;
   ImpedanceAnalysis::RhoPlusOptions rhoPlusOptions;
-  void openPeriodLayout();
   void exportSurveyReport();
   void openSurveyCopy(std::shared_ptr<MTSurveyData> survey);
 };

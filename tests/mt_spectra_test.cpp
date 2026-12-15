@@ -1,5 +1,6 @@
 #include "core/MTSpectra.h"
 #include "core/EDIFileReader.h"
+#include "core/MTSurveyData.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -171,6 +172,48 @@ void reader() {
   rejects([&] { load(edi(packed, 5)); });
   rejects([&] { load(edi(packed, 7, 47)); });
   rejects([&] { load(edi(packed, 7, 49, 0.)); });
+
+  const std::string header = ">HEAD\nLAT=-0:30:00\nLONG=9\nELEV=0\n>=DEFINEMEAS\nREFELEV=110\n>=MTSECT\n";
+  const std::string grid = ">FREQ NFREQ=2 ORDER=DEC // 2\n2 1\n";
+  const std::string z = ">ZXYR ROT=ZROT // 2\n2D+00 1e32\n>ZXYI // 2\n3 4\n>ZXY.VAR // 2\n.04 .09\n";
+  const auto sparse = load(header + grid + z + ">END\n");
+  check(sparse.frequencies() == std::vector<double>({2., 1.}), "Inline NFREQ hid the frequency block");
+  near(sparse.position()[0], -.5);
+  near(sparse.position()[2], 0.);
+  check(sparse.scalar_value(RealZxy, 0, value, error), "Sparse MT impedance was discarded");
+  near(value, 2. * factor); near(error, .2 * factor);
+  check(sparse.scalar_value(RhoZxy, 0, value, error), "Sparse derived resistivity unavailable");
+  near(value, .2 * 13. / 2.);
+  for(auto type : {RealZxx, RealTzx, ImagTzy, PTxx})
+    check(!sparse.scalar_value(type, 0, value, error), "An omitted MT component became an observation");
+  check(!sparse.scalar_value(RealZxy, 1, value, error) && sparse.scalar_value(ImagZxy, 1, value, error),
+        "An EMPTY scalar should not hide its valid partner");
+  near(value, 4. * factor);
+  const auto noVariance = load(header + grid + ">ZXXR // 2\n1 2\n>ZXXI // 2\n3 4\n");
+  check(noVariance.scalar_value(RealZxx, 0, value, error) && std::isnan(error),
+        "Missing variance must leave the observation available with unknown error");
+  const auto invalidVariance = load(header + grid + ">ZXXR // 2\n1 2\n>ZXX.VAR // 2\ninf NaN\n");
+  for(unsigned f : {0u, 1u})
+    check(invalidVariance.scalar_value(RealZxx, f, value, error) && std::isnan(error),
+          "Invalid variance must not remove the measurement or become a zero error");
+  load(header + grid + ">TXR.EXP // 2\n0 0\n>TXVAR.EXP // 2\n.04 .01\n>END\n");
+  MTSurveyData survey;
+  check(survey.closest_station_name(0., 0.).empty(), "Empty survey returned a station");
+  survey.load_from_edi({path});
+  const auto &t = survey.get_station_data("native-spectra-test");
+  for(double floor : {0., .05, .3, 0.}) {
+    survey.set_error_floor(floor);
+    check(t.scalar_value(RealTzx, 0, value, error), "Measured zero tipper lost during import");
+    near(value, 0.); near(error, std::max(.2, floor));
+    check(!t.scalar_value(ImagTzx, 0, value, error), "An omitted tipper scalar became zero");
+  }
+  for(const std::string block : {">ZXXR // 2\n1\n", ">ZXXR\n1\n", ">ZXXR // 2\n1 2 3\n",
+                                 ">ZXXR // 2\n1 invalid\n", ">FREQ // 2\n1 2\n"})
+    rejects([&] { load(header + grid + block + z); });
+  rejects([&] { load(header + ">FREQ // 2\n1 0\n" + z); });
+  rejects([&] { load(header + ">FREQ NFREQ=3 // 2\n1 2\n" + z); });
+  rejects([&] { load(header + z); });
+  rejects([&] { load(header + grid); });
 }
 }
 int main() {

@@ -21,14 +21,14 @@
  */
 
 #include "app/MainWindow.h"
+#include "core/FitStatistics.h"
 #include "ui/analysis/ImpedanceAnalysisWindows.h"
 #include "ui/plots/RhoPlusOverlay.h"
 #include "ui_MainWindow.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 #include <QMessageBox>
@@ -41,13 +41,6 @@
 #include <QVBoxLayout>
 #include <QSignalBlocker>
 
-#include <boost/archive/binary_iarchive.hpp>
-#include <boost/archive/binary_oarchive.hpp>
-#include <boost/archive/archive_exception.hpp>
-#include <boost/serialization/shared_ptr.hpp>
-#include <boost/serialization/vector.hpp>
-#include <boost/serialization/array.hpp>
-#include <boost/serialization/complex.hpp>
 
 #include "ui/plots/ApparentResistivityPlot.h"
 #include "ui/plots/PhasePlot.h"
@@ -66,23 +59,10 @@
 #include <QHeaderView>
 #include "ui/workspace/CommandIcons.h"
 #include <QUndoView>
-#include <QVBoxLayout>
 #include "ui/analysis/PeriodMapWindow.h"
 #include "ui/workspace/WorkspaceTabs.h"
-#include <QJsonDocument>
-#include <QSaveFile>
 #include "ui/dialogs/EDIImportDialog.h"
 #include "ui/SurveyReport.h"
-
-namespace
-{
-// Project files created before plot options were added start directly with the
-// serialized survey object. New files start with this marker and a format
-// version so the loader can distinguish both layouts and keep old .mtd files
-// readable.
-const std::uint32_t projectFileMagic = 0x45444954; // "EDIT"
-const std::uint32_t projectFileVersion = 10;
-}
 
 MainWindow::MainWindow(QWidget *parent) :
   QMainWindow(parent),
@@ -173,7 +153,9 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(plot.get(), &MTDataPlot::componentVisibilityChanged, this, [this] { updatePlots(); });
   }
 
-  mapHandler.reset(new MapPlot(ui->mapPlot, this));
+  mapHandler = std::make_unique<MapPlot>(ui->mapPlot);
+  connect(ui->mapPlot->graph(0), qOverload<const QCPDataSelection &>(&QCPGraph::selectionChanged),
+          this, &MainWindow::stationSelected);
   mapBackground = new MapBackground(ui->mapPlot);
   auto *topography = ui->menuCoordinates->addAction(tr("Topography…"));
   topography->setObjectName("actionTopography");
@@ -225,7 +207,7 @@ MainWindow::MainWindow(QWidget *parent) :
   connect(profileAction, &QAction::triggered, this, [this] { openWorkspace("profile"); });
   auto *periodLayoutAction = ui->menuData->addAction(tr("Period layout / Resampling…"));
   periodLayoutAction->setObjectName("actionPeriod_layout");
-  connect(periodLayoutAction, &QAction::triggered, this, &MainWindow::openPeriodLayout);
+  connect(periodLayoutAction, &QAction::triggered, this, [this] { openWorkspace("periods"); });
   auto *compare = ui->menuData->addAction(tr("Compare neighbouring stations…"));
   compare->setObjectName("actionCompare_stations");
   connect(compare, &QAction::triggered, this, [this] { openWorkspace("comparison"); });
@@ -305,15 +287,7 @@ MainWindow::MainWindow(QWidget *parent) :
   mapControls->setMaximumHeight(155);
   ui->splitter_3->addWidget(mapControls);
   ui->splitter_3->setCollapsible(ui->splitter_3->indexOf(mapControls), false);
-  connect(mapCoordinateSwitch, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
-    try {
-      updateMap();
-    } catch(const std::exception &e) {
-      const QSignalBlocker blocker(mapCoordinateSwitch);
-      mapCoordinateSwitch->setCurrentIndex(mapCoordinates.utm ? 1 : 0);
-      QMessageBox::warning(this, tr("Map coordinates"), QString::fromUtf8(e.what()));
-    }
-  });
+  connect(mapCoordinateSwitch, &QComboBox::currentIndexChanged, this, &MainWindow::updateMap);
   connect(mapCenterUtm, &QCheckBox::toggled, this, [this](bool centered) {
     if(!mtSurvey) return;
     try {
@@ -331,7 +305,6 @@ MainWindow::MainWindow(QWidget *parent) :
       QMessageBox::warning(this, tr("Map coordinates"), QString::fromUtf8(e.what()));
     }
   });
-  ui->actionShow_station_names->setChecked(false);
 
   setupListContextMenu();
 
@@ -414,57 +387,74 @@ void MainWindow::setupRibbon()
   auto *reset = ui->menuPlot->addAction(tr("Reset TF appearance"));
   reset->setObjectName("actionReset_TF_appearance"); reset->setIcon(commandIcon("arrow-undo"));
   connect(reset, &QAction::triggered, this, [this] { viewControls->setStyle({}); applyViewStyle(); });
-  ui->actionPlot_axis_ranges->setText(tr("Configure TF view"));
+  const auto action = [this](const char *name) { return findChild<QAction *>(name); };
+  auto *link = command("actionLink_tensor_masks", tr("Link Z / PT"), "link");
+  auto *mask = command("actionActivate_masking_mode", tr("Masking mode"), "edit");
   auto viewGroups = viewControls->groups();
   viewGroups.push_back({tr("Display"), {command("actionShow_error_bars", tr("Error bars"), "ruler"),
     command("actionPhase_wrap", tr("Wrap phase"), "arrow-repeat-all"), fit, reset}});
-  const std::vector<CommandRibbon::Page> pages{
-    {tr("&Survey"), {
+
+  const std::vector<CommandRibbon::Page> workspacePages{
+    {tr("&Project"), {
       {tr("Project"), {open, save}},
-      {tr("Import"), {command("actionLoad_EDI", tr("EDI files"), "document-arrow-down"), command("actionLoad_responses", tr("Responses"), "data-line")}},
-      {tr("Export data"), {command("actionExport_native_MT", tr("Native MT"), "document-arrow-up", true), command("actionExport_in_GoFEM", tr("GoFEM"), "document-arrow-up", true)}}}},
+      {tr("Import"), {command("actionLoad_EDI", tr("EDI files"), "document-arrow-down"),
+                      command("actionLoad_responses", tr("Responses"), "data-line")}}
+    }, "Project"},
     {tr("&Edit"), {
       {tr("History"), {undo, redo, command("actionSurvey_history", tr("History"), "history")}},
-      {tr("Masks"), {command("actionActivate_masking_mode", tr("Masking mode"), "edit"), command("actionLink_tensor_masks", tr("Link Z / PT"), "link"), command("actionGroup_masking", tr("Group masking"), "select-all-on", true)}},
-      {tr("Periods"), {command("actionPeriod_layout", tr("Layout / resample"), "table", true), command("actionDecimate", tr("Decimate"), "filter", true)}},
-      {tr("Errors"), {command("actionSet_error_floor", tr("Error floors"), "options", true)}}}},
+      {tr("Masks"), {mask, link, command("actionGroup_masking", tr("Group masking"), "select-all-on", true)}},
+      {tr("Periods"), {command("actionPeriod_layout", tr("Layout / resample"), "table", true),
+                       command("actionDecimate", tr("Decimate"), "filter", true)}},
+      {tr("Errors"), {command("actionSet_error_floor", tr("Error floors"), "options", true)}}
+    }, "Edit"},
+    {tr("&Views"), {
+      {tr("Validity"), {command("actionImpedance_validity", tr("Rho+ analysis"), "data-line", true),
+                        command("actionPolarity_review", tr("Polarity review"), "arrow-swap", true)}},
+      {tr("Compare"), {command("actionCompare_stations", tr("Neighbours"), "people-community", true),
+                       command("actionSurvey_averages", tr("Survey averages"), "math-symbols", true)}},
+      {tr("Data fit"), {command("actionFit_statistics", tr("Statistics / RMS"), "data-histogram", true)}},
+      {tr("Maps and profiles"), {command("actionPeriod_maps", tr("PT / induction"), "map", true),
+                                 command("actionProfile_analysis", tr("2D profile"), "map", true)}},
+      {tr("Workspace"), {command("actionNew_view", tr("New view"), nullptr, true), action("actionDuplicate_view"),
+                         action("actionRename_view"), action("actionClose_view"), action("actionReopen_view"),
+                         action("actionStation_navigator")}}
+    }, "Views"},
+    {tr("&Export"), {
+      {tr("Active view"), {command("actionView_png", tr("PNG"), "image", true),
+                           command("actionView_pdf", tr("PDF"), "document-pdf"), command("actionView_csv", tr("CSV"))}},
+      {tr("Survey"), {command("actionExport_survey_report", tr("Survey PDF"), "document-pdf", true),
+                      command("actionExport_native_MT", tr("Native MT"), "document-arrow-up", true),
+                      command("actionExport_in_GoFEM", tr("GoFEM"), "document-arrow-up", true)}}
+    }, "Export"}
+  };
+  tfTools = {
+    {tr("TF tools"), {
+      {tr("Station map"), {command("actionShow_station_names", tr("Station names"), "text-field")}},
+      {tr("Coordinates"), {command("actionConvert_UTM", tr("UTM / origin"), "my-location", true),
+                           command("actionGeographic_coordinates", tr("Geographic"), "globe", true)}},
+      {tr("Background"), {command("actionMap_layers", tr("Map layers"), "layer"),
+                          command("actionTopography", tr("Topography"), "mountain-location-top", true)}},
+      {tr("Guides"), {command("actionShow_rho_plus", tr("Rho+ guides"), "data-line"), mask}}
+    }, "TF tools"},
+    {tr("TF appearance"), viewGroups, "TF appearance"},
     {tr("Auto &mask"), {
-      {tr("Preview"), {command("actionAuto_mask_preview", tr("Preview"), "eye"), command("actionAuto_mask_settings", tr("Settings"), "settings"), command("actionAuto_masking", tr("Detailed review"), "table")}},
-      {tr("Station"), {command("actionAuto_mask_previous", tr("Previous"), "chevron-left"), command("actionAuto_mask_next", tr("Next"), "chevron-right"), command("actionAuto_mask_apply", tr("Apply"), "checkmark"), command("actionAuto_mask_apply_next", tr("Apply + next"), "checkmark-circle")}},
-      {tr("Batch"), {command("actionAuto_mask_selected", tr("Apply to selected"), "select-all-on"), command("actionAuto_mask_pair", tr("Pair diagonals"), "link"), command("actionLink_tensor_masks", tr("Link Z / PT"), "link")}},
-      {tr("Checks"), {command("actionAuto_mask_check0", tr("Rho+")), command("actionAuto_mask_check1", tr("Period outliers")), command("actionAuto_mask_check2", tr("Neighbours")), command("actionAuto_mask_check3", tr("Uncertainty"))}},
-      {tr("Components"), {command("actionAuto_mask_XY", tr("XY")), command("actionAuto_mask_YX", tr("YX")), command("actionAuto_mask_Tzx", tr("Tzx")), command("actionAuto_mask_Tzy", tr("Tzy"))}}}},
-    {tr("&Analysis"), {
-      {tr("Validity"), {command("actionImpedance_validity", tr("Rho+ analysis"), "data-line", true), command("actionShow_rho_plus", tr("Rho+ guides"), "data-line"), command("actionPolarity_review", tr("Polarity review"), "arrow-swap", true)}},
-      {tr("Compare"), {command("actionCompare_stations", tr("Neighbours"), "people-community", true), command("actionSurvey_averages", tr("Survey averages"), "math-symbols", true)}},
-      {tr("Data fit"), {command("actionFit_statistics", tr("Statistics / RMS"), "data-histogram", true)}}}},
-    {tr("&Maps"), {
-      {tr("Coordinates"), {command("actionConvert_UTM", tr("UTM / origin"), "my-location", true), command("actionGeographic_coordinates", tr("Geographic"), "globe", true)}},
-      {tr("Survey maps"), {command("actionPeriod_maps", tr("PT / induction"), "map", true), command("actionProfile_analysis", tr("2D profile"), "map", true), command("actionShow_station_names", tr("Station names"), "text-field")}},
-      {tr("Background"), {command("actionMap_layers", tr("Map layers"), "layer"), command("actionTopography", tr("Topography"), "mountain-location-top", true)}}}},
-    {tr("&Report"), {
-      {tr("Export figures"), {command("actionExport_survey_report", tr("Survey PDF"), "document-pdf", true), command("actionSave_as_PDF", tr("Plot image"), "image")}},
-      {tr("Plot display"), {command("actionPlot_axis_ranges", tr("Configure TF view"), "options")}}}},
-    {tr("&View"), viewGroups}
+      {tr("Preview"), {command("actionAuto_mask_preview", tr("Preview"), "eye"),
+                       command("actionAuto_mask_settings", tr("Settings"), "settings"),
+                       command("actionAuto_masking", tr("Detailed review"), "table")}},
+      {tr("Station"), {command("actionAuto_mask_previous", tr("Previous"), "chevron-left"),
+                       command("actionAuto_mask_next", tr("Next"), "chevron-right"),
+                       command("actionAuto_mask_apply", tr("Apply"), "checkmark"),
+                       command("actionAuto_mask_apply_next", tr("Apply + next"), "checkmark-circle")}},
+      {tr("Batch"), {command("actionAuto_mask_selected", tr("Apply to selected"), "select-all-on"),
+                     command("actionAuto_mask_pair", tr("Pair diagonals"), "link"), link}},
+      {tr("Checks"), {command("actionAuto_mask_check0", tr("Rho+")), command("actionAuto_mask_check1", tr("Period outliers")),
+                      command("actionAuto_mask_check2", tr("Neighbours")), command("actionAuto_mask_check3", tr("Uncertainty"))}},
+      {tr("Components"), {action("actionAuto_mask_XY"), action("actionAuto_mask_YX"),
+                          action("actionAuto_mask_Tzx"), action("actionAuto_mask_Tzy")}}
+    }, "Auto mask"}
   };
-  ui->actionAbout_EDI_Tools->setIcon(commandIcon("info"));
-  const auto action = [this](const char *name) { return findChild<QAction *>(name); };
-  auto viewCommands = pages[3].groups;
-  viewCommands.push_back({tr("Maps and profiles"), {ui->actionPeriod_maps, action("actionProfile_analysis")}});
-  viewCommands.push_back({tr("Workspace"), {action("actionNew_view"), action("actionDuplicate_view"), action("actionRename_view"), action("actionClose_view"), action("actionReopen_view"), action("actionStation_navigator")}});
-  tfTools = {{tr("TF tools"), {
-    {tr("Station map"), {ui->actionShow_station_names}},
-    pages[4].groups[0], pages[4].groups[2],
-    {tr("Guides"), {rhoPlusAction, ui->actionActivate_masking_mode}}
-  }, "TF tools"}, {tr("TF appearance"), viewGroups, "TF appearance"}, pages[2]};
   for(const auto &page: autoMaskWorkflow->settingsView()->toolPages()) tfTools.push_back(page);
-  const std::vector<CommandRibbon::Page> workspacePages{
-    {tr("&Project"), pages[0].groups, "Project"},
-    {tr("&Edit"), pages[1].groups, "Edit"},
-    {tr("&Views"), viewCommands, "Views"},
-    {tr("&Export"), {{tr("Active view"), {action("actionView_png"), action("actionView_pdf"), action("actionView_csv")}},
-      {tr("Survey"), {action("actionExport_survey_report"), ui->actionExport_native_MT, ui->actionExport_in_GoFEM}}}, "Export"}
-  };
+  ui->actionAbout_EDI_Tools->setIcon(commandIcon("info"));
   ribbon = new CommandRibbon(*this, {open, save, undo, redo}, workspacePages, ui->actionAbout_EDI_Tools);
   updateActionAvailability();
 }
@@ -478,11 +468,9 @@ void MainWindow::updateActionAvailability()
   ui->actionSave_as_PDF->setEnabled(hasData && ui->stationList->currentItem());
   if(autoMaskWorkflow) {
     std::set<std::string> selected;
-    std::vector<std::string> order;
     for(const auto *item : ui->stationList->selectedItems()) selected.insert(item->text(0).toStdString());
-    for(int row = 0; row < ui->stationList->topLevelItemCount(); ++row)
-      order.push_back(ui->stationList->topLevelItem(row)->text(0).toStdString());
-    autoMaskWorkflow->setSelection(selected, order);
+    autoMaskWorkflow->setSelection(std::move(selected), ui->stationList->currentIndex().row(),
+                                   ui->stationList->topLevelItemCount());
   }
 }
 
@@ -493,9 +481,15 @@ void MainWindow::exportSurveyReport()
   options.errorBars = ui->actionShow_error_bars->isChecked();
   const auto plots = currentPlotOptions();
   options.phaseWrap = plots.phaseWrap;
-  options.tipperArrows = plots.tipperArrows;
+  options.tipperArrows = true;
   options.mapLayers = mapBackground->layers();
-  if(lastPeriodMap) { options.mapSettings = lastPeriodMap->displaySettings(); options.useMapSettings = true; }
+  auto *map = dynamic_cast<PeriodMapWindow *>(activeAnalysis());
+  for(int i = workspaces->count() - 1; !map && i > 0; --i)
+    map = dynamic_cast<PeriodMapWindow *>(workspaces->widget(i));
+  if(map) {
+    options.mapSettings = map->displaySettings();
+    options.useMapSettings = true;
+  }
   options.components = plots.componentVisible;
   for(unsigned i = 0; i < options.axes.size() && i < plots.axes.size(); ++i)
     options.axes[i] = {plots.axes[i].autoscale, plots.axes[i].lower, plots.axes[i].upper};
@@ -518,9 +512,9 @@ void MainWindow::rememberDirectory(const QString &path)
   QSettings().setValue("lastDirectory", lastDirectory);
 }
 
-MainWindow::PlotOptions MainWindow::currentPlotOptions() const
+ProjectFile::PlotOptions MainWindow::currentPlotOptions() const
 {
-  PlotOptions options;
+  ProjectFile::PlotOptions options;
   options.style = viewControls->style();
   options.period = periodRange;
   options.errorBars = ui->actionShow_error_bars->isChecked();
@@ -538,29 +532,14 @@ MainWindow::PlotOptions MainWindow::currentPlotOptions() const
   for(const auto &plot: plotHandlers)
   {
     const QCPRange range = plot->fixed_y_axis_range();
-    PlotAxisOptions axisOptions;
-    axisOptions.autoscale = plot->y_axis_autoscale();
-    axisOptions.lower = range.lower;
-    axisOptions.upper = range.upper;
-    options.axes.push_back(axisOptions);
+    options.axes.push_back({plot->y_axis_autoscale(), range.lower, range.upper});
   }
-
-  if(plotHandlers.size() > 1)
-  {
-    if(auto *phasePlot = dynamic_cast<PhasePlot*>(plotHandlers[1].get()))
-      options.phaseWrap = phasePlot->phase_wrap();
-  }
+  options.phaseWrap = ui->actionPhase_wrap->isChecked();
   options.showStationNames = ui->actionShow_station_names->isChecked();
-  if(plotHandlers.size() > 2)
-  {
-    if(auto *tipperPlot = dynamic_cast<TipperPlot*>(plotHandlers[2].get()))
-      options.tipperArrows = tipperPlot->arrow_mode();
-  }
-
   return options;
 }
 
-void MainWindow::applyPlotOptions(const PlotOptions &options)
+void MainWindow::applyPlotOptions(const ProjectFile::PlotOptions &options)
 {
   viewControls->setStyle(options.style);
   applyViewStyle();
@@ -578,7 +557,6 @@ void MainWindow::applyPlotOptions(const PlotOptions &options)
   const QSignalBlocker rhoPlusBlock(rhoPlusAction);
   rhoPlusAction->setChecked(options.rhoPlus);
   rhoPlusOptions.intervalsPerDecade = options.rhoPlusGridDensity >= 4 && options.rhoPlusGridDensity <= 48 ? options.rhoPlusGridDensity : 12;
-  if(lastImpedanceValidity) lastImpedanceValidity->setFitOptions(rhoPlusOptions);
   linkTensorMasksAction->setChecked(options.linkTensorMasks);
   const QSignalBlocker phaseBlock(ui->actionPhase_wrap);
   const QSignalBlocker namesBlock(ui->actionShow_station_names);
@@ -589,18 +567,14 @@ void MainWindow::applyPlotOptions(const PlotOptions &options)
     plotHandlers[i]->set_y_axis_autoscale(options.axes[i].autoscale);
   }
 
+  for(size_t i = nAxes; i < plotHandlers.size(); ++i) plotHandlers[i]->set_y_axis_autoscale(true);
   ui->actionPhase_wrap->setChecked(options.phaseWrap);
   ui->actionShow_station_names->setChecked(options.showStationNames);
   {
     const QSignalBlocker block(mapStationNames);
     mapStationNames->setChecked(options.showStationNames);
   }
-  if(plotHandlers.size() > 1)
-  {
-    if(auto *phasePlot = dynamic_cast<PhasePlot*>(plotHandlers[1].get()))
-      phasePlot->set_phase_wrap(options.phaseWrap);
-  }
-  // Keep reading the legacy tipperArrows archive field; the main view always uses arrows.
+  static_cast<PhasePlot *>(plotHandlers[1].get())->set_phase_wrap(options.phaseWrap);
   mapHandler->set_station_names_visible(options.showStationNames);
   for(unsigned i = 0; i < plotHandlers.size(); ++i)
     plotHandlers[i]->set_component_visibility(options.componentVisible[i]);
@@ -666,11 +640,28 @@ void MainWindow::createStationsList()
 void MainWindow::updateMap()
 {
   if(!mtSurvey) return;
+  const auto geographic = mtSurvey->geographic_locations();
   SurveyCoordinates view;
-  if(mapCoordinateSwitch->currentIndex() == 1 && mtSurvey->n_stations())
-    view = mtSurvey->coordinates().utm ? mtSurvey->coordinates() :
-      SurveyCoordinates::suggested(mtSurvey->geographic_locations());
-  const auto locations = view.transform(mtSurvey->geographic_locations());
+  std::vector<std::array<double, 3>> locations;
+  try {
+    if(mapCoordinateSwitch->currentIndex() == 1 && !geographic.empty()) {
+      view = mtSurvey->coordinates();
+      if(!view.utm) {
+        std::vector<std::array<double, 3>> valid;
+        std::copy_if(geographic.begin(), geographic.end(), std::back_inserter(valid), SurveyCoordinates::validForUTM);
+        view = SurveyCoordinates::suggested(valid);
+      }
+    }
+    locations = view.transform(geographic, SurveyCoordinates::InvalidPosition::MarkMissing);
+  } catch(const std::runtime_error &error) {
+    // Imports and undo may replace the survey while the map is in UTM mode.
+    // Always replace the previous map's position cache, even without a usable zone.
+    view = {};
+    locations = geographic;
+    const QSignalBlocker blocker(mapCoordinateSwitch);
+    mapCoordinateSwitch->setCurrentIndex(0);
+    QMessageBox::warning(this, tr("Map coordinates"), QString::fromUtf8(error.what()));
+  }
   mapCoordinates = view;
   {
     const QSignalBlocker blocker(mapCenterUtm);
@@ -687,17 +678,15 @@ void MainWindow::updateMap()
       .arg(coordinates.origin_easting, 0, 'f', 3).arg(coordinates.origin_northing, 0, 'f', 3) :
     tr("Latitude / longitude (degrees)"));
   coordinateInfoLabel->setToolTip(QString::fromStdString(coordinates.description()));
-  mapHandler->set_data(locations,
-                       mtSurvey->get_stations_names());
-  if(sharedMapHost) syncCentralMap(); else updateStationCoordinates(view);
+  mapHandler->set_data(locations, mtSurvey->get_stations_names());
+  syncCentralMap(true);
   on_stationList_itemSelectionChanged();
   if(auto *view = activeAnalysis()) view->setSharedMapActive(true, mapCoordinates);
 }
 
-void MainWindow::updateStationCoordinates(const SurveyCoordinates &view)
+void MainWindow::updateStationCoordinates(const SurveyCoordinates &view, const std::vector<std::array<double, 3>> &locations)
 {
-  if(!mtSurvey) return;
-  const auto locations = view.transform(mtSurvey->geographic_locations());
+  const auto reference = QString::fromStdString(view.description());
   const QSignalBlocker blocker(ui->stationList);
   const bool sorting = ui->stationList->isSortingEnabled();
   ui->stationList->setSortingEnabled(false);
@@ -706,15 +695,16 @@ void MainWindow::updateStationCoordinates(const SurveyCoordinates &view)
     view.utm ? (view.centered ? tr("East offset (m)") : tr("Easting (m)")) : tr("Latitude (°)"),
     view.utm ? (view.centered ? tr("North offset (m)") : tr("Northing (m)")) : tr("Longitude (°)")});
   std::map<std::string, std::array<double, 3>> byName;
-  for(unsigned i = 0; i < names.size(); ++i) byName.emplace(names[i], locations[i]);
+  for(size_t i = 0; i < names.size() && i < locations.size(); ++i) byName.emplace(names[i], locations[i]);
   for(int i = 0; i < ui->stationList->topLevelItemCount(); ++i) {
     auto *item = ui->stationList->topLevelItem(i);
-    const auto &p = byName.at(item->text(0).toStdString());
+    const auto found = byName.find(item->text(0).toStdString());
+    const auto p = found == byName.end() ? std::array<double, 3>{NAN, NAN, NAN} : found->second;
     const auto text = !std::isfinite(p[0]) || !std::isfinite(p[1]) ? tr("Coordinates unavailable") :
       view.utm ? tr("E %1  N %2 m").arg(p[1], 0, 'f', 1).arg(p[0], 0, 'f', 1) :
                  tr("Lat %1°  Lon %2°").arg(p[0], 0, 'f', 4).arg(p[1], 0, 'f', 4);
     item->setData(0, StationListDelegate::Coordinates, text);
-    item->setData(0, StationListDelegate::CoordinateReference, QString::fromStdString(view.description()));
+    item->setData(0, StationListDelegate::CoordinateReference, reference);
     for(int column = 2; column < 4; ++column) {
       const double value = p[view.utm ? 3 - column : column - 2];
       item->setData(column, Qt::DisplayRole, std::isfinite(value) ? QVariant(value) : QVariant(tr("—")));
@@ -730,7 +720,6 @@ void MainWindow::updatePlots(bool rescaleAxes)
 {
   // Designer-connected actions can fire while the plots are being constructed.
   if(!rhoPlusOverlay) return;
-  updateStationDetails();
   updateActionAvailability();
   rhoPlusOverlay->hide();
   QTreeWidgetItem* item = ui->stationList->currentItem();
@@ -741,6 +730,7 @@ void MainWindow::updatePlots(bool rescaleAxes)
   }
   if(autoMaskWorkflow) autoMaskWorkflow->setData(mtSurvey, item ? item->text(0) : QString());
   if(item == nullptr) {
+    ui->statusBar->clearMessage();
     for(auto &plot: plotHandlers) plot->clear_observed_data();
     rhoPlusOverlay->update(nullptr,rhoPlusAction->isChecked(),ui->actionPhase_wrap->isChecked(),
       plotHandlers[0]->component_visibility(),plotHandlers[1]->component_visibility(),rhoPlusOptions);
@@ -793,19 +783,10 @@ void MainWindow::updatePlots(bool rescaleAxes)
 
 void MainWindow::stationSelected(const QCPDataSelection &selection)
 {
-  if(!selection.isEmpty())
-  {
-    auto range = selection.dataRange();
-
-    if(range.length() > 0)
-    {
-      const QString name = QString::fromStdString(mapHandler->station_name(range.begin()));
-
-      auto items = ui->stationList->findItems(name, Qt::MatchExactly);
-      if(items.size() > 0)
-        ui->stationList->setCurrentItem(items[0]);
-    }
-  }
+  if(selection.isEmpty()) return;
+  const auto name = QString::fromStdString(mapHandler->station_name(selection.dataRange().begin()));
+  const auto items = ui->stationList->findItems(name, Qt::MatchExactly);
+  if(!items.isEmpty()) ui->stationList->setCurrentItem(items.front());
 }
 
 void MainWindow::maskDataType(bool on)
@@ -876,198 +857,50 @@ void MainWindow::renameStation()
 
 void MainWindow::on_actionSave_project_triggered()
 {
-  if(projectFile.length() < 1)
-  {
-    projectFile = QFileDialog::getSaveFileName(
-          this,
-          "Save project data",
-          lastDirectory,
-          "Project file (*.mtd)");
-
-    if (projectFile.isEmpty())
-      return;
-
-    if (!projectFile.endsWith(".mtd"))
-      projectFile += ".mtd";
-
-    rememberDirectory(projectFile);
+  QString path = projectFile;
+  if(path.isEmpty()) {
+    path = QFileDialog::getSaveFileName(this, tr("Save project data"), lastDirectory, tr("Project file (*.mtd)"));
+    if(path.isEmpty()) return;
+    if(!path.endsWith(".mtd", Qt::CaseInsensitive)) path += ".mtd";
   }
-
   try {
-    std::ostringstream buffer(std::ios::binary);
-    {
-      boost::archive::binary_oarchive oa(buffer);
-      oa << projectFileMagic << projectFileVersion << mtSurvey << mtResponses << currentPlotOptions();
-      const auto workspace = QJsonDocument(saveWorkspace()).toJson(QJsonDocument::Compact).toStdString();
-      oa << workspace;
-    }
-    const auto bytes = buffer.str(); QSaveFile file(projectFile);
-    if(!file.open(QIODevice::WriteOnly) || file.write(bytes.data(), qint64(bytes.size())) != qint64(bytes.size()) || !file.commit())
-      throw std::runtime_error("Could not save the complete project.");
-  } catch(const std::exception &error) { QMessageBox::critical(this, tr("Save project"), QString::fromUtf8(error.what())); }
-
+    ProjectFile::save(path, mtSurvey, mtResponses, currentPlotOptions(), saveWorkspace());
+    projectFile = path;
+    rememberDirectory(path);
+  } catch(const std::exception &error) {
+    QMessageBox::critical(this, tr("Save project"), QString::fromUtf8(error.what()));
+  }
 }
 
 void MainWindow::on_actionLoad_project_triggered()
 {
-  const QString path = QFileDialog::getOpenFileName(
-                            this,
-                            "Open project file",
-                            lastDirectory,
-                            "Project file (*.mtd)");
+  const auto path = QFileDialog::getOpenFileName(this, tr("Open project file"), lastDirectory, tr("Project file (*.mtd)"));
+  if(path.isEmpty()) return;
 
-  if(path.isEmpty())
-    return;
-
-  rememberDirectory(path);
-
-  bool loaded = false;
-  QJsonObject loadedWorkspace;
-  PlotOptions loadedOptions;
-  std::shared_ptr<MTSurveyData> loadedSurvey;
-  std::map<std::string,MTSurveyData> loadedResponses;
-
-  try
-  {
-    std::ifstream ifs(path.toStdString(), std::ios::binary);
-    if(ifs.is_open())
-    {
-      boost::archive::binary_iarchive ia(ifs);
-      std::uint32_t magic = 0;
-      std::uint32_t version = 0;
-      ia >> magic;
-      ia >> version;
-
-      if(magic != projectFileMagic)
-        throw std::runtime_error("Legacy project format");
-
-      if(version > projectFileVersion) throw std::runtime_error("Unsupported project version");
-      ia >> loadedSurvey;
-      ia >> loadedResponses;
-
-      PlotOptions plotOptions;
-      if(version == 2)
-      {
-        PlotOptionsV2 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        plotOptions.phaseWrap = legacyPlotOptions.phaseWrap;
-        plotOptions.axes = legacyPlotOptions.axes;
-      }
-      else if(version == 3)
-      {
-        PlotOptionsV3 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        plotOptions.phaseWrap = legacyPlotOptions.phaseWrap;
-        plotOptions.showStationNames = legacyPlotOptions.showStationNames;
-        plotOptions.axes = legacyPlotOptions.axes;
-      }
-      else if(version == 4)
-      {
-        PlotOptionsV4 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        plotOptions.phaseWrap = legacyPlotOptions.phaseWrap;
-        plotOptions.showStationNames = legacyPlotOptions.showStationNames;
-        plotOptions.tipperArrows = legacyPlotOptions.tipperArrows;
-        plotOptions.axes = legacyPlotOptions.axes;
-      }
-      else if(version == 5)
-      {
-        PlotOptionsV5 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        plotOptions.phaseWrap = legacyPlotOptions.phaseWrap;
-        plotOptions.showStationNames = legacyPlotOptions.showStationNames;
-        plotOptions.tipperArrows = legacyPlotOptions.tipperArrows;
-        plotOptions.axes = legacyPlotOptions.axes;
-        plotOptions.componentVisible = {{legacyPlotOptions.impedanceVisible, legacyPlotOptions.impedanceVisible,
-                                        legacyPlotOptions.tipperVisible, legacyPlotOptions.impedanceVisible}};
-      }
-      else if(version == 6)
-      {
-        PlotOptionsV6 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        static_cast<PlotOptionsV6 &>(plotOptions) = legacyPlotOptions;
-      }
-      else if(version == 7)
-      {
-        PlotOptionsV7 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        static_cast<PlotOptionsV7 &>(plotOptions) = legacyPlotOptions;
-      }
-      else if(version == 8)
-      {
-        PlotOptionsV8 legacyPlotOptions;
-        ia >> legacyPlotOptions;
-        static_cast<PlotOptionsV8 &>(plotOptions) = legacyPlotOptions;
-      }
-      else if(version >= 9)
-      {
-        ia >> plotOptions;
-      }
-      if(version < 9) for(unsigned i = 0; i < 2 && i < plotOptions.axes.size(); ++i) {
-        const auto &axis = plotOptions.axes[i];
-        plotOptions.diagonals[i] = {axis.autoscale, axis.lower, axis.upper};
-      }
-      if(version >= 10) {
-        std::string workspace; ia >> workspace;
-        QJsonParseError error;
-        const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(workspace), &error);
-        if(error.error != QJsonParseError::NoError || !document.isObject() || document.object()["schema"].toInt() != 1)
-          throw std::runtime_error("Invalid workspace");
-        loadedWorkspace = document.object();
-      }
-      loadedOptions = plotOptions;
-      loaded = true;
-    }
-  }
-  catch(const std::exception&)
-  {
-    // No valid marker/version was found, so retry as the original project
-    // layout: mtSurvey followed by mtResponses, with no plot options.
-    try
-    {
-      std::ifstream ifs(path.toStdString(), std::ios::binary);
-      if(ifs.is_open())
-      {
-        boost::archive::binary_iarchive ia(ifs);
-        ia >> loadedSurvey;
-        ia >> loadedResponses;
-
-        PlotOptions defaultPlotOptions;
-        for(const auto &plot: plotHandlers)
-        {
-          const QCPRange range = plot->y_axis_range();
-          PlotAxisOptions axisOptions;
-          axisOptions.autoscale = true;
-          axisOptions.lower = range.lower;
-          axisOptions.upper = range.upper;
-          defaultPlotOptions.axes.push_back(axisOptions);
-        }
-        loadedOptions = defaultPlotOptions;
-        loaded = true;
-      }
-    }
-    catch(const std::exception&)
-    {
-      loaded = false;
-    }
-  }
-
-  if(!loaded || !loadedSurvey)
-  {
-    QMessageBox::critical(this, tr("Load project"),
-                          tr("Failed to load project file."));
+  ProjectFile::Contents loaded;
+  try {
+    loaded = ProjectFile::load(path);
+  } catch(const std::exception &error) {
+    QMessageBox::critical(this, tr("Load project"), tr("Failed to load project file.\n%1").arg(QString::fromUtf8(error.what())));
     return;
   }
-
   clearWorkspace();
-  mtSurvey=std::move(loadedSurvey);
-  mtResponses=std::move(loadedResponses);
-  applyPlotOptions(loadedOptions);
-  projectFile=path;
+  {
+    const QSignalBlocker stations(ui->stationList), coordinates(mapCoordinateSwitch);
+    ui->stationList->clear();
+    mapCoordinateSwitch->setCurrentIndex(0);
+    workspaces->setTabText(0, tr("TF view"));
+  }
+  mtSurvey = std::move(loaded.survey);
+  mtResponses = std::move(loaded.responses);
+  applyPlotOptions(loaded.plots);
+  projectFile = path;
+  rememberDirectory(path);
+  setWindowTitle(tr("MT Survey [%1]").arg(QString::fromStdString(mtSurvey->get_survey_name())));
   history->reset(mtSurvey);
   createResponsesList();
   restoreSurveyView();
-  restoreWorkspace(loadedWorkspace);
+  restoreWorkspace(loaded.workspace);
 }
 
 void MainWindow::on_stationList_currentItemChanged(QTreeWidgetItem *, QTreeWidgetItem *)
@@ -1079,19 +912,12 @@ void MainWindow::on_stationList_itemChanged(QTreeWidgetItem *item, int column)
 {
   if(column != 0 || !mtSurvey) return;
   const QSignalBlocker blocker(ui->stationList);
-  bool checked = item->checkState(0) == Qt::Checked;
-  mtSurvey->set_active_flag(item->text(0).toStdString(), checked);
-
-  if(checked)
-    item->setForeground(0, Qt::black);
-  else
-    item->setForeground(0, Qt::gray);
-
+  const auto state = item->checkState(0);
   auto selection = ui->stationList->selectedItems();
-  for(auto sitem: selection)
-  {
-    sitem->setCheckState(0, item->checkState(0));
-    mtSurvey->set_active_flag(sitem->text(0).toStdString(), checked);
+  if(!item->isSelected()) selection.append(item);
+  for(auto *station : selection) {
+    station->setCheckState(0, state);
+    mtSurvey->set_active_flag(station->text(0).toStdString(), state == Qt::Checked);
   }
 
   history->record(tr("Enable / disable stations"));
@@ -1105,6 +931,7 @@ void MainWindow::on_actionDecimate_triggered()
     return;
 
   mtSurvey->decimate();
+  updateStationDetails();
   history->record(tr("Decimate periods"));
   updatePlots();
   refreshAnalysisWindows();
@@ -1120,7 +947,7 @@ void MainWindow::on_stationList_itemSelectionChanged()
   for(auto sitem: selection)
     geographic.push_back(mtSurvey->get_station_data(sitem->text(0).toStdString()).position());
 
-  mapHandler->set_selected_points(mapCoordinates.transform(geographic));
+  mapHandler->set_selected_points(mapCoordinates.transform(geographic, SurveyCoordinates::InvalidPosition::MarkMissing));
 }
 
 void MainWindow::on_actionExport_in_GoFEM_triggered()
@@ -1141,7 +968,6 @@ void MainWindow::on_actionExport_native_MT_triggered()
   if(mtSurvey == nullptr) return;
   ExportNativeMTDialog dialog(*mtSurvey, lastDirectory, this);
   if(dialog.exec() == QDialog::Accepted) rememberDirectory(dialog.exportedFile());
-  updateMap();
 }
 
 void MainWindow::on_actionConvert_UTM_triggered()
@@ -1173,8 +999,8 @@ void MainWindow::on_actionSet_error_floor_triggered()
   double error_floor = QInputDialog::getDouble(this, "Specify error floor",
                                                "Error floor (in %):",
                                                5, 0, 100, 2, &ok);
-  if(ok && mtSurvey != nullptr)
-    mtSurvey->set_error_floor(error_floor / 100.);
+  if(!ok || !mtSurvey) return;
+  mtSurvey->set_error_floor(error_floor / 100.);
   history->record(tr("Error floor"));
 
   updatePlots();
@@ -1246,12 +1072,7 @@ void MainWindow::setupListContextMenu()
                                      PTxx, PTxy, PTyx, PTyy};
   for(auto type: types)
   {
-    QString type_name;
-    if(Datum::get_parent_type(type) == InvalidComplexType)
-      type_name = Datum::convert_type_to_string(type).c_str();
-    else
-      type_name = Datum::convert_type_to_string(Datum::get_parent_type(type)).c_str();
-
+    const auto type_name = QString::fromStdString(FitStatistics::component_name(type));
     QAction* action = mask_menu->addAction(type_name);
     action->setCheckable(true);
     action->setChecked(true);
@@ -1288,7 +1109,8 @@ void MainWindow::on_actionSave_as_PDF_triggered()
 
   rememberDirectory(exportFile);
 
-  tfView->grab().save(exportFile, "PNG", 100);
+  if(!tfView->grab().save(exportFile, "PNG"))
+    QMessageBox::warning(this, tr("Export"), tr("Could not save the image."));
 }
 
 void MainWindow::on_actionPlot_axis_ranges_triggered()
@@ -1352,10 +1174,11 @@ void MainWindow::refreshAnalysisWindows()
   if(!workspaces) return;
   for(int i = 1; i < workspaces->count(); ++i)
     if(auto *view = dynamic_cast<WorkspaceView *>(workspaces->widget(i))) view->markSurveyDirty();
-  refreshWorkspace(workspaces->currentWidget());
+  if(auto *view = activeAnalysis()) {
+    view->refreshSurvey(mtSurvey, mtResponses);
+    if(view->centralMap()) syncCentralMap(true);
+  }
 }
-
-void MainWindow::openPeriodLayout() { openWorkspace("periods"); }
 
 void MainWindow::openSurveyCopy(std::shared_ptr<MTSurveyData> data)
 {

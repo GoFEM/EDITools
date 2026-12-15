@@ -5,7 +5,7 @@
 | Directory | Contents |
 | --- | --- |
 | `src/core/` | Survey data, file formats, numerical analysis and coordinate calculations; no Qt dependency. |
-| `src/app/` | Application entry point, main window, ribbon setup and workspace orchestration. |
+| `src/app/` | Application entry point, main window, project files and workspace orchestration. |
 | `src/ui/analysis/` | Analysis tabs: profiles, neighbouring stations, maps, fits and period layout. |
 | `src/ui/dialogs/` | Import/export, coordinates and topography dialogs. |
 | `src/ui/masking/` | Manual/group masking and automatic mask settings, review and navigation. |
@@ -81,6 +81,11 @@ Use `control<T>` to locate editors or maps that have been reparented, and
 
 ## Saved state and checks
 
+`src/app/ProjectFile.cpp` reads and writes the binary `.mtd` archive. Preserve
+field order and Boost object boundaries when adding a version. Only unmarked
+files use the legacy survey-first layout. The workspace JSON uses its own
+schema version inside the archive.
+
 `src/ui/workspace/WorkspaceState.cpp` implements the common state format for editors, plot
 ranges, splitters, internal tabs, and list/tree checkboxes. Keep widget object
 names and station/response `Qt::UserRole` identities stable across refactors.
@@ -92,6 +97,74 @@ Run the full CTest suite after changing workspace lifecycle or ownership.
 `command_ribbon_test` covers dirty refresh, coordinate changes, deferred zoom,
 selection restoration, and shared-map lifetime. `response_plot_test` exercises
 the integrated tab, station, map, masking, and project-save workflows. Profile,
-survey-workflow, and auto-mask tests cover the individual analyses. Build and
+survey-workflow, and auto-mask tests cover the individual analyses.
+From `build/Release`, run
+`ctest -C Release -R "period_resampling|edi_import_interpolation|group_mask"`
+for the independent resampling, import and group masking tests. Build and
 portable-runtime checks should pass on both Linux and Windows before updating
 the release packages.
+
+## Rebuilding v1.0
+
+Check out the `v1.0` tag. The release uses Qt 6.8.3, Boost 1.84.0, GDAL 3.10.2,
+PROJ 9.5.1, QCustomPlot 2.1.1 and Eigen 5.0.0. Exact Conda build environments
+are recorded in [linux-v1.0.txt](../packaging/linux-v1.0.txt) and
+[windows-v1.0.txt](../packaging/windows-v1.0.txt). Create an environment using
+`conda create -n editools --file packaging/linux-v1.0.txt` (or the Windows file),
+then `conda activate editools`. On Windows, use a Visual Studio 2022 x64 Native
+Tools command prompt with MSVC 19.44. The Linux environment supplies GCC 14.3.
+
+Download the two compile-time source libraries with Python 3.9 or newer, then
+extract them using CMake on either platform.
+
+```sh
+python scripts/fetch_sources.py
+cmake -E make_directory build/vendor
+cmake -E chdir build/vendor cmake -E tar xzf ../sources/QCustomPlot.tar.gz
+cmake -E chdir build/vendor cmake -E tar xzf ../sources/eigen-5.0.0.tar.gz
+```
+
+For the [configure command](../README.md#building), use `-G Ninja`,
+`-DQCUSTOMPLOT_PATH=build/vendor/qcustomplot` and
+`-DEIGEN_PATH=build/vendor/eigen-5.0.0`. Set `CMAKE_PREFIX_PATH` to the active
+environment (`$CONDA_PREFIX` on Linux, `%CONDA_PREFIX%/Library` on Windows).
+With the pinned Linux environment, also pass
+`-DOPENGL_INCLUDE_DIR="$CONDA_PREFIX/include"` to use its OpenGL headers.
+Use a fresh build directory when changing compilers or environments.
+
+When running the unbundled Windows build or CTest, make the pinned environment's
+runtime DLLs and Qt plugins available. For this Qt build, set
+`QT_PLUGIN_PATH=%CONDA_PREFIX%\Library\lib\qt6\plugins` in the activated command
+prompt. Use a matching MSVC runtime. An old build directory may contain runtime
+DLLs or a `qt.conf` that a fresh directory does not have. Portable packages
+include their own runtime libraries and plugin configuration.
+
+[sources-v1.0.json](../packaging/sources-v1.0.json) records verified upstream source
+URLs and SHA-256 hashes, plus the exact distributed runtime packages. The downloader verifies every hash. Use
+`--dependencies` to retrieve the larger runtime
+library source archives when needed. Dependency build recipes and patches are
+in `info/recipe` inside the listed Conda packages. In `.conda` ZIP archives,
+look in the `info-*.tar.zst` member. Older packages use `.tar.bz2`.
+The app sources, dependency source locations and build instructions are available
+from the repository; no combined source download is required to build the app.
+
+## Building portable packages
+
+`scripts/package_portable.py` assembles a release executable and its matching
+Conda runtime into a fresh directory. It requires Python with PyYAML, plus
+`patchelf` on Linux or `pefile` for Windows. Run it with `--help` for the required
+build, dependency-cache and source-directory arguments. Build each executable
+on its target OS. Windows builds use `%SystemRoot%/System32` by default.
+For Windows DLL inspection from WSL, specify `--system /mnt/c/Windows/System32`.
+Pass `--map-data` the directory generated by `scripts/pack_natural_earth.py`;
+the packager verifies its checksums and includes its notice in `licenses.zip`.
+Set `--source-ref` to the matching public tag or commit (for example `v1.0`).
+
+Runtime packages contain the app, required libraries and data, a short
+`README.txt`, and `licenses.zip`. The archive contains the application license,
+dependency notices and version information. Keep it with the package. It need
+not be extracted to run the app. Documentation stays in this repository, and
+release checksums are supplied beside the download archives. Releases link to
+the matching repository tag and dependency source index. Keep these source
+locations and build instructions available when redistributing the binaries.
+The libraries remain dynamically linked and replaceable.

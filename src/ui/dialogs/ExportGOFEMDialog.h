@@ -24,7 +24,7 @@
 
 #include "core/Datum.h"
 
-#include <set>
+#include <vector>
 
 class MTSurveyData;
 class ExportPreview;
@@ -60,7 +60,6 @@ private:
   const MTSurveyData &survey;
   void updatePreview();
 
-  std::vector<double> m_periods;
 };
 
 #endif // EXPORTGOFEMDIALOG_H

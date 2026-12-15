@@ -32,44 +32,25 @@
 
 using StringMap = std::map<std::string, std::string>;
 
-struct DEFINEMEAS_DATA
-{
-  StringMap options;
-  std::vector<StringMap> MEAS;
-};
-
 struct SPECTRA_DATA
 {
   StringMap options;
   MTSpectra::PackedMatrix data{};
 };
 
-struct MTSECT_DATA
-{
-  StringMap options;
-  std::vector<double> frequencies;
-  std::vector<std::vector<double>> Zdata;
-  std::vector<std::vector<double>> Zvar;
-  std::vector<std::vector<double>> Tdata;
-  std::vector<std::vector<double>> Tvar;
-};
-
-
 struct SPECTRASECT_DATA
 {
   StringMap options;
-  std::vector<std::string> channel_ids;
   std::vector<SPECTRA_DATA> spectra_data;
 };
 
 enum BlockID
 {
-  EDI_HEAD, EDI_INFO, EDI_DEFINEMEAS, EDI_MTSECT, EDI_SPECTRASECT, EDI_END, EDI_INVALID
+  EDI_HEAD, EDI_DEFINEMEAS, EDI_MTSECT, EDI_SPECTRASECT, EDI_END, EDI_INVALID
 };
 
 const std::map<std::string, BlockID> block_names =
       {{"HEAD", EDI_HEAD},
-       {"INFO", EDI_INFO},
        {"DEFINEMEAS", EDI_DEFINEMEAS},
        {"MTSECT", EDI_MTSECT},
        {"SPECTRASECT", EDI_SPECTRASECT},
@@ -87,7 +68,6 @@ private:
   BlockID get_block_id(const std::string &line) const;
 
   void read_head_block(std::istringstream &ss);
-  void read_info_block(std::istringstream &ss);
   void read_definemeas_section(std::istringstream &ss);
   void read_spectrasect_section(std::istringstream &ss);
   void read_mtsect_section(std::istringstream &ss);
@@ -99,21 +79,16 @@ private:
                      const std::string &option_name) const;
 
   void calculate_data_from_spectra();
-  void calculate_data_from_mtsect();
   void fill_stations_location();
 
 private:
   std::string m_edi_file_name;
 
-  std::string edi_info;
   StringMap head_options;
-  DEFINEMEAS_DATA definemeas;
+  StringMap definemeas;
   SPECTRASECT_DATA spectrasect;
-  MTSECT_DATA mtsect;
 
   double empty_value;
-
-  bool is_data_spectra = false;
 
   MTStationData station_data;
 };

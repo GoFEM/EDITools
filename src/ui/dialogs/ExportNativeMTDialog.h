@@ -13,7 +13,7 @@ class QPushButton;
 class ExportNativeMTDialog : public QDialog
 {
 public:
-  ExportNativeMTDialog(MTSurveyData &survey, const QString &directory, QWidget *parent = nullptr);
+  ExportNativeMTDialog(const MTSurveyData &survey, const QString &directory, QWidget *parent = nullptr);
   QString exportedFile() const { return exported_file; }
 
 private:
@@ -22,7 +22,7 @@ private:
   NativeMT::Options options() const;
   ExportPreview *preview;
   QPushButton *save;
-  MTSurveyData &survey;
+  const MTSurveyData &survey;
   QString directory, exported_file;
   QListWidget *periods, *types;
   QCheckBox *conjugate, *reverse_vertical, *distortion;

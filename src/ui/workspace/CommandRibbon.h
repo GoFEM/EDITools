@@ -2,7 +2,6 @@
 
 #include <QToolBar>
 #include <QPointer>
-#include <QHash>
 #include <vector>
 
 class QMainWindow;
@@ -37,7 +36,6 @@ private:
   struct BorrowedControl { QPointer<QWidget> widget, parent; };
   struct PageRecord { QString id, context; QPointer<QWidget> widget; std::vector<BorrowedControl> controls; };
   std::vector<PageRecord> records;
-  QString activeContext;
   QMainWindow &window;
   QTabBar *tabs;
   QStackedWidget *body;

@@ -30,6 +30,9 @@ def relocate_prefix(path, prefix):
         return
     replacement = b'/opt/editools'
     if b'\0' in data:
+        if len(replacement) > len(old):
+            raise RuntimeError(f'Cannot relocate {path.name} without shifting binary offsets. '
+                               f'Use a build prefix at least {len(replacement)} bytes long.')
         parts = data.split(b'\0')
         data = b'\0'.join(part.replace(old, replacement).ljust(len(part), b'\0') for part in parts)
         path.write_bytes(data)
@@ -102,7 +105,7 @@ def main():
     parser.add_argument('--cache', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument('--system', type=Path, help='Windows System32 directory when cross-packaging')
+    parser.add_argument('--system', type=Path, help='Windows System32 directory (defaults to %%SystemRoot%%/System32 on Windows)')
     parser.add_argument('--qcustomplot', type=Path, required=True, help='QCustomPlot source directory')
     parser.add_argument('--eigen', type=Path, required=True, help='Eigen source directory')
     parser.add_argument('--qt-source', type=Path, required=True, help='Matching Qt source tar archive (for notices)')
@@ -110,6 +113,11 @@ def main():
     parser.add_argument('--source-ref', required=True, help='Public repository tag or commit matching the executable')
     args = parser.parse_args()
     win = args.platform == 'windows'
+    if win:
+        if args.system is None and os.name == 'nt' and os.environ.get('SystemRoot'):
+            args.system = Path(os.environ['SystemRoot']) / 'System32'
+        if args.system is None or not args.system.is_dir():
+            parser.error('Windows packaging requires a System32 directory. Specify it with --system.')
     prefix, output = args.prefix.resolve(), args.output.resolve()
     if output.exists():
         raise SystemExit('Output already exists; choose a fresh staging directory.')
@@ -184,7 +192,7 @@ def main():
                 dep = candidates.get(name.lower())
                 if dep:
                     copy(dep, output / dep.name)
-                elif name.lower().startswith(('api-ms-', 'ext-ms-')) or (args.system and (args.system / name).exists()):
+                elif name.lower().startswith(('api-ms-', 'ext-ms-')) or (args.system / name).is_file():
                     system_dependencies.add(name)
                 else:
                     raise RuntimeError(f'Unresolved DLL {name} required by {source.name}')

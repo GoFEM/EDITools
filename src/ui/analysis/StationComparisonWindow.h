@@ -18,12 +18,14 @@ class StationComparisonWindow : public WorkspaceView {
 public:
   explicit StationComparisonWindow(QWidget *parent = nullptr, QCustomPlot *sharedMap = nullptr);
   ~StationComparisonWindow();
+  void restoreViewState(const QJsonObject &state) override;
   void setSharedMapActive(bool active, const SurveyCoordinates &coordinates) override;
   void setData(std::shared_ptr<MTSurveyData> survey, const QStringList &selected = {});
   void selectStation(const QString &name) override;
 
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
+  void populateComponents(int familyIndex);
   void rebuild();
   void selectNearest();
   void draw();
@@ -41,7 +43,7 @@ private:
   QListWidget *stations;
   QCheckBox *errors;
   QLabel *status, *referenceLabel;
-  QCustomPlot *map, *first, *second;
-  MapBackground *background;
+  QCustomPlot *map = nullptr, *first, *second;
+  MapBackground *background = nullptr;
 };
 #endif

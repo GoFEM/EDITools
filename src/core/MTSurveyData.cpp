@@ -20,12 +20,11 @@
 #include "core/MTSurveyData.h"
 #include "core/SurveyExport.h"
 
-#include "core/Datum.h"
 #include "core/EDIFileReader.h"
 
 #include <fstream>
-#include <iomanip>
-#include <locale>
+#include <cmath>
+#include <limits>
 
 MTSurveyData::MTSurveyData(const std::string &survey_name):
   m_survey_name(survey_name)
@@ -62,13 +61,7 @@ std::vector<std::string> MTSurveyData::load_from_edi(const std::vector<std::stri
     EDIFileReader edi_file_reader(file);
     const MTStationData &data = edi_file_reader.get_mt_data();
 
-    const auto it = m_stations_data.find(data.name());
-    if(it == m_stations_data.end())
-    {
-      m_stations_data.insert({data.name(), data});
-      m_stations_data[data.name()].set_error_floor(0.);
-    }
-    else
+    if(!m_stations_data.emplace(data.name(), data).second)
       duplicates.push_back(data.name() + " (" + file + ")");
   }
 
@@ -86,6 +79,8 @@ void MTSurveyData::load_responses(const std::string &file_path, MTResponseData::
   m_survey_name = file_path;
   m_coordinates = SurveyCoordinates{};
   m_topography = {};
+  m_resampling_info = {};
+  m_resampling_source.reset();
 }
 
 void MTSurveyData::load_from_gofem(const std::string &file_path)
@@ -152,51 +147,30 @@ void MTSurveyData::ensure_utm_coordinates()
   if(!m_coordinates.utm) set_coordinates(SurveyCoordinates::suggested(geographic_locations()));
 }
 
-std::vector<std::array<double, 3> > MTSurveyData::get_stations_locations(const std::vector<std::string> &names) const
-{
-  std::vector<std::array<double, 3>> locations;
-
-  for(auto &name: names)
-  {
-    const auto it = m_stations_data.find(name);
-    if(it == m_stations_data.end())
-      throw std::runtime_error("Station " + name + " not found");
-
-    const MTStationData &data = it->second;
-
-    locations.push_back(data.position());
-  }
-
-  return m_coordinates.transform(locations);
-}
-
 std::string MTSurveyData::closest_station_name(const double &lat,
                                                const double &lon) const
 {
-  std::map<double, std::string> dist_map;
+  std::string closest;
+  double best = std::numeric_limits<double>::infinity();
   const auto locations = get_stations_locations();
   unsigned index = 0;
 
   for(const auto &station: m_stations_data)
   {
-    const MTStationData &data = station.second;
-    const double lat_i = locations[index][0];
-    const double lon_i = locations[index++][1];
-    const double distance = sqrt((lat - lat_i)*(lat-lat_i) + (lon-lon_i)*(lon-lon_i));
-    dist_map.insert(std::make_pair(distance, data.name()));
+    const auto &point = locations[index++];
+    const double distance = std::hypot(lat - point[0], lon - point[1]);
+    if(distance < best) {
+      best = distance;
+      closest = station.first;
+    }
   }
 
-  return dist_map.begin()->second;
+  return closest;
 }
 
 void MTSurveyData::set_active_flag(const std::string &name, const bool flag)
 {
   get_station_data(name).set_active(flag);
-}
-
-void MTSurveyData::set_active_flag(const std::string &name, RealDataType type, const bool flag)
-{
-  get_station_data(name).mask_type(type, flag);
 }
 
 bool MTSurveyData::is_active(const std::string &name) const
@@ -228,10 +202,7 @@ std::vector<double> MTSurveyData::get_unique_periods() const
       periods_set.insert(1./f);
   }
 
-  std::vector<double> periods;
-  std::copy(periods_set.begin(), periods_set.end(), std::back_inserter(periods));
-
-  return periods;
+  return {periods_set.begin(), periods_set.end()};
 }
 
 void MTSurveyData::write_gofem(const std::string &file,

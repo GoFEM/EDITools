@@ -25,6 +25,7 @@ public:
   SurveyCoordinates centralMapCoordinates() const override { return renderedCoordinates; }
   DisplaySettings displaySettings() const;
   void setDisplaySettings(const DisplaySettings &settings);
+  void restoreViewState(const QJsonObject &state) override;
   // Render using this window's data and styles. Use an independent window for reports.
   QString renderReport(QCPPainter &painter, const QRect &rect, double seconds,
                        bool phaseTensors, bool induction, const QString &responseKey = {});

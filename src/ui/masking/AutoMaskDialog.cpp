@@ -34,7 +34,7 @@ std::string state(const MTSurveyData &survey) {
 }
 struct AutoMaskReview::Impl {
   AutoMaskReview *owner;
-  std::shared_ptr<MTSurveyData> survey, snapshot, plotData;
+  std::shared_ptr<MTSurveyData> survey, snapshot;
   std::set<std::string> selected;
   std::function<void()> changed, plan, populate, invalidate, enableSettings;
   QSplitter *splitter;
@@ -51,19 +51,18 @@ struct AutoMaskReview::Impl {
   std::string analysedState;
   Impl(AutoMaskReview *view, std::shared_ptr<MTSurveyData> data, std::set<std::string> selection,
        bool linkTensorMasks, const AutoMask::Options &initial, bool pairPreference, std::function<void()> callback)
-    : owner(view), survey(std::move(data)), plotData(survey), selected(std::move(selection)), changed(std::move(callback)) {
+    : owner(view), survey(std::move(data)), selected(std::move(selection)), changed(std::move(callback)) {
   auto *outer = new QVBoxLayout(owner);
   splitter = new QSplitter(owner); outer->addWidget(splitter, 1);
   auto *left = new QWidget(splitter); auto *layout = new QVBoxLayout(left); layout->setContentsMargins(0, 0, 0, 0);
   scope = new QComboBox(left); scope->setObjectName("autoMaskScope");
   scope->addItems({QObject::tr("Selected sites (%1)").arg(selected.size()), QObject::tr("All enabled sites")});
-  scope->setCurrentIndex(selected.empty() ? 1 : 0); layout->addWidget(scope);
+  scope->setCurrentIndex(selected.empty() ? 1 : 0);
 
-  settings = new AutoMaskSettings(initial, left); layout->addWidget(settings);
   auto *actions = new QHBoxLayout;
   analyse = new QPushButton(QObject::tr("Analyze"), left); analyse->setObjectName("autoMaskAnalyze"); actions->addWidget(analyse);
   flaggedOnly = new QCheckBox(QObject::tr("Flagged only"), left); flaggedOnly->setObjectName("autoMaskFlaggedOnly"); flaggedOnly->setChecked(true); actions->addWidget(flaggedOnly);
-  exportAudit = new QPushButton(QObject::tr("CSV…"), left); exportAudit->setObjectName("autoMaskExport"); exportAudit->setEnabled(false); actions->addWidget(exportAudit); layout->addLayout(actions);
+  exportAudit = new QPushButton(QObject::tr("CSV…"), left); exportAudit->setObjectName("autoMaskExport"); exportAudit->setEnabled(false); actions->addWidget(exportAudit);
   table = new QTableWidget(left); table->setObjectName("autoMaskCandidates"); table->setColumnCount(5 + AutoMask::criterionCount);
   table->setHorizontalHeaderLabels({QObject::tr("Use"), QObject::tr("Station"), QObject::tr("Component"), QObject::tr("Period (s)"), "ρ+ σ", QObject::tr("Period σ"), QObject::tr("Spatial σ"), QObject::tr("Error / limit"), QObject::tr("Flags")});
   table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->verticalHeader()->hide(); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setStretchLastSection(true);
@@ -72,10 +71,15 @@ struct AutoMaskReview::Impl {
   paired = new QCheckBox(QObject::tr("Pair diagonals"), left); paired->setObjectName("autoMaskPair"); paired->setChecked(pairPreference);
   paired->setToolTip(QObject::tr("Also mask Zxx for each checked Zxy point, and Zyy for Zyx. These are associated edits, not independent detections.")); links->addWidget(paired);
   linked = new QCheckBox(QObject::tr("Link Z / PT"), left); linked->setObjectName("autoMaskLink"); linked->setChecked(linkTensorMasks);
-  linked->setToolTip(QObject::tr("Also mask all four PT entries at each checked period. Does not recursively mask other Z components. Tipper candidates affect only their own component; this link applies only to impedance candidates.")); links->addWidget(linked); layout->addLayout(links);
+  linked->setToolTip(QObject::tr("Also mask all four PT entries at each checked period. Does not recursively mask other Z components. Tipper candidates affect only their own component; this link applies only to impedance candidates.")); links->addWidget(linked);
   summary = new QLabel(QObject::tr("Analyze to preview candidates. No masks change until Apply."), left); summary->setWordWrap(true); summary->setObjectName("autoMaskSummary"); layout->addWidget(summary);
   plots = new GroupMaskPlots(splitter, *survey, {}); splitter->setStretchFactor(1, 1); splitter->setSizes({560, 850});
   apply = new QPushButton(QObject::tr("Apply checked"), owner); apply->setObjectName("autoMaskApply"); apply->setEnabled(false); actions->addWidget(apply);
+  auto *scopeRow = new QHBoxLayout; scopeRow->addWidget(scope);
+  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Scope"), scopeRow);
+  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Review and apply"), actions);
+  owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Associated edits"), links);
+  settings = new AutoMaskSettings(initial, *owner);
   plan = [this] {
     edits = snapshot ? AutoMask::maskPlan(*snapshot, result.points, checked, paired->isChecked(), linked->isChecked()) : AutoMask::Edits{};
     const auto chosen = std::count(checked.begin(), checked.end(), true);
@@ -138,7 +142,7 @@ struct AutoMaskReview::Impl {
     progress.close();
     if(result.cancelled) { invalidate(); summary->setText(QObject::tr("Analysis cancelled. No masks changed.")); return; }
     for(const auto &point : result.points) checked.push_back(point.candidate);
-    auto *replacement = new GroupMaskPlots(nullptr, *snapshot, targets); splitter->replaceWidget(1, replacement); delete plots; plots = replacement; plotData = snapshot;
+    auto *replacement = new GroupMaskPlots(nullptr, *snapshot, targets); splitter->replaceWidget(1, replacement); delete plots; plots = replacement;
     populate(); plan(); exportAudit->setEnabled(!result.points.empty());
   });
   QObject::connect(exportAudit, &QPushButton::clicked, owner, [this] {
@@ -169,11 +173,6 @@ struct AutoMaskReview::Impl {
       AutoMask::apply(*survey, pending); invalidate();
       if(changed) changed();
     });
-    auto *scopeRow = new QHBoxLayout; layout->removeWidget(scope); scopeRow->addWidget(scope);
-    owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Scope"), scopeRow);
-    owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Review and apply"), actions);
-    owner->addToolGroup(QObject::tr("Mask review"), QObject::tr("Associated edits"), links);
-    settings->moveToRibbon(*owner, QObject::tr("Mask settings"));
     owner->setExportButton("csv", exportAudit); owner->setStateRefresh([this] { emit settings->changed(); });
     QObject::connect(table, &QTableWidget::currentCellChanged, owner, [this](int row, int, int, int) {
       if(row >= 0 && table->item(row, 1)) emit owner->stationActivated(table->item(row, 1)->text());

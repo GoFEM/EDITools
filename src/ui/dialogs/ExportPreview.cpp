@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QSaveFile>
 #include <QTableWidget>
@@ -59,6 +60,23 @@ ExportPreview::ExportPreview(QWidget *parent) : QWidget(parent) {
                 "and masking. Complex values count as two scalars. Uncertainties use the writer's effective "
                 "errors, in the same units as each scalar. Invalid values or errors prevent export."));
 }
+
+void ExportPreview::populatePeriods(QListWidget *list, const MTSurveyData &survey) {
+  std::set<double> periods;
+  for (const auto &name : survey.get_stations_names()) {
+    const auto &station = survey.get_station_data(name);
+    if (!station.active()) continue;
+    for (double frequency : station.frequencies())
+      if (std::isfinite(frequency) && frequency > 0. && std::isfinite(1. / frequency))
+        periods.insert(1. / frequency);
+  }
+  for (double period : periods) {
+    auto *item = new QListWidgetItem(QString::number(period, 'g', 17), list);
+    item->setData(Qt::UserRole, period);
+  }
+  list->selectAll();
+}
+
 bool ExportPreview::update(const MTSurveyData &survey, const NativeMT::Options &options,
                            SurveyExport::Format format) {
   for (auto *t : {stations, periods, components})
@@ -69,23 +87,23 @@ bool ExportPreview::update(const MTSurveyData &survey, const NativeMT::Options &
     auto effective = options;
     effective.compatible_names = compatibleNames->isChecked();
     prepared = SurveyExport::prepare(survey, effective, format);
-    struct Count {
-      size_t scalars = 0;
-      std::set<double> frequencies;
-      std::set<std::string> names;
-      double low = INFINITY, high = 0.;
-    };
-    std::map<std::string, Count> byStation;
-    std::map<double, Count> byPeriod;
-    std::map<RealDataType, Count> byComponent;
+    struct StationCount { size_t scalars = 0; std::set<double> frequencies; };
+    struct PeriodCount { size_t scalars = 0; std::set<std::string> names; };
+    struct ComponentCount { size_t scalars = 0; double low = INFINITY, high = 0.; };
+    std::map<std::string, StationCount> byStation;
+    std::map<double, PeriodCount> byPeriod;
+    std::map<RealDataType, ComponentCount> byComponent;
     for (const auto &row : prepared.observations) {
-      for (auto *count : {&byStation[row.receiver], &byPeriod[1. / row.frequency], &byComponent[row.type]}) {
-        ++count->scalars;
-        count->frequencies.insert(row.frequency);
-        count->names.insert(row.receiver);
-        count->low = std::min(count->low, row.error);
-        count->high = std::max(count->high, row.error);
-      }
+      auto &station = byStation[row.receiver];
+      ++station.scalars;
+      station.frequencies.insert(row.frequency);
+      auto &period = byPeriod[1. / row.frequency];
+      ++period.scalars;
+      period.names.insert(row.receiver);
+      auto &component = byComponent[row.type];
+      ++component.scalars;
+      component.low = std::min(component.low, row.error);
+      component.high = std::max(component.high, row.error);
     }
     auto append = [](QTableWidget *table, const QStringList &cells) {
       int r = table->rowCount();
@@ -101,7 +119,7 @@ bool ExportPreview::update(const MTSurveyData &survey, const NativeMT::Options &
     }
     stations->setColumnHidden(1, prepared.original_names.empty());
     for (const auto &entry : byPeriod)
-      append(periods, {QString::number(entry.first, 'g', 12), QString::number(entry.second.scalars),
+      append(periods, {QString::number(entry.first, 'g', 17), QString::number(entry.second.scalars),
                        QString::number(entry.second.names.size())});
     for (const auto &entry : byComponent)
       append(components, {QString::fromStdString(Datum::convert_type_to_string(entry.first)),

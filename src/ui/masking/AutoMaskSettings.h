@@ -1,27 +1,26 @@
 #pragma once
 #include "core/AutoMask.h"
-#include <QWidget>
+#include <QObject>
 #include <QStringList>
-#include <functional>
 class QCheckBox;
 class QDoubleSpinBox;
 class QSpinBox;
 class WorkspaceView;
 
 // Shared settings editor for station workflow and detailed batch review.
-class AutoMaskSettings : public QWidget {
+class AutoMaskSettings : public QObject {
   Q_OBJECT
 public:
-  explicit AutoMaskSettings(const AutoMask::Options &options, QWidget *parent = nullptr);
+  AutoMaskSettings(const AutoMask::Options &options, WorkspaceView &view);
   AutoMask::Options options() const;
   void setOptions(const AutoMask::Options &options);
-  void moveToRibbon(WorkspaceView &view, const QString &page);
   static QStringList criterionNames();
   static QStringList criterionHelp();
 signals:
   void changed();
 private:
-  std::function<void()> updateVisibility;
+  void updateVisibility();
+  WorkspaceView &view;
   AutoMask::Options initial;
   std::array<QCheckBox *, 4> components;
   std::array<QCheckBox *, AutoMask::criterionCount> criteria;
@@ -30,4 +29,3 @@ private:
   QDoubleSpinBox *gap, *radius, *tolerance, *departure, *agreement, *rhoError, *phaseError,
     *tipperError, *tipperDeparture, *tipperAgreement;
 };
-bool editAutoMaskSettings(QWidget *parent, AutoMask::Options &options);

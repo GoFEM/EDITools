@@ -52,7 +52,9 @@ Coordinates follow the map: latitude/longitude in degrees, UTM easting/northing
 in metres, or east/north offsets when **Center UTM** is enabled. Click a column
 heading to sort; drag the header dividers to resize columns. Selecting any cell
 selects its station. Ctrl/Shift selects multiple rows, and the station checkboxes
-retain their enable/disable behavior. Period counts update after edits and Undo.
+enable or disable stations. Period counts include masked periods and update after
+decimation and undo/redo. Hover over a row for the full station name, coordinates
+and, in UTM mode, the zone and origin. A dash indicates missing coordinates.
 
 ## Command ribbon
 
@@ -83,12 +85,6 @@ Hover over a command for its description.
 uses that view's export where available. **Survey PDF**, **Native MT** and
 **GoFEM** operate on the survey and have their own selection controls.
 
-Each station-list entry shows its name, number of periods and coordinates.
-Coordinates follow the map's **Lat/Lon** or **UTM** selection, including
-**Center UTM**. Hover over a station for its full name, coordinates, UTM zone
-and origin. Period counts include masked periods and refresh after decimation
-or undo/redo. Station checkboxes still enable or disable the station.
-
 ## EDI import and nearby periods
 
 Both impedance (`MTSECT`) and seven-channel remote-reference spectra
@@ -101,6 +97,11 @@ packed spectral powers and `AVGT`; derived quantities use the same routines as
 other input formats. Invalid reference powers, nonpositive averaging counts,
 singular systems and truncated matrices are rejected. Missing output channels
 remain missing without discarding valid outputs from other channels.
+
+The impedance reader accepts `NFREQ` attributes on frequency headers and
+Fortran-style `D` exponents. Missing tipper channels stay unavailable.
+Measured zeros are preserved, and a tipper error floor keeps larger measured
+uncertainties. A truncated data block prevents import.
 
 After selecting EDI files, the import preview shows station/sample counts, the
 period range, the distinct-period count before and after merging, and a table
@@ -150,8 +151,10 @@ switching back to **Keep original** discards the interpolation preview;
 
 ## Computed responses
 
-Load the observed EDI data or an existing project, then use **Survey → Responses**. Select any mix of GoFEM and native MT inversion response files;
-the format is detected from their contents. Select a file in **Calculated
+Load the observed EDI data or an existing project, then use **Project → Responses**.
+Select any mix of GoFEM and native MT inversion response files. EDITools detects
+the format from the first data row. For numeric GoFEM component IDs, use
+`Plane_wave` or `PW` in the source column. Select a file in **Calculated
 responses** to overlay its curves on the selected station.
 The last selected filename in sorted order is displayed immediately.
 

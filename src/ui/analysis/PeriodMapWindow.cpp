@@ -47,7 +47,6 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   auto *fit = new QPushButton(tr("Fit view"), this); fit->setObjectName("mapFitView"); top->addWidget(fit);
   fit->setToolTip(tr("Fit the station locations. Extreme arrows or ellipses do not expand the view; their values remain available for inspection and masking."));
   auto *pdf = new QPushButton(tr("Save PDF…"), this); pdf->setObjectName("mapSavePdf"); top->addWidget(pdf);
-  layout->addLayout(top);
 
   auto *layers = new QHBoxLayout;
   auto addLayer = [&](QCheckBox *&box, const QString &text, const QString &name, bool checked) {
@@ -62,7 +61,6 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   tolerance->setRange(0., 25.); tolerance->setDecimals(3); tolerance->setValue(.1); tolerance->setKeyboardTracking(false);
   layers->addWidget(ToolTips::label(tolerance, tr("Tolerance (%):"), tr("Use each station's closest period within this percentage of the selected period. No interpolation or extrapolation. Missing, incomplete and masked data are omitted; valid zero vectors are counted but have no arrowhead.")));
   layers->addWidget(tolerance);
-  layout->addLayout(layers);
 
   auto *controls = new QGridLayout;
   convention = new QComboBox(this); convention->setObjectName("mapArrowConvention");
@@ -115,7 +113,6 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   limits->addWidget(new QLabel(tr("Min:"), this)); limits->addWidget(colorMin);
   limits->addWidget(new QLabel(tr("Max:"), this)); limits->addWidget(colorMax);
   controls->addLayout(limits, 1, 5);
-  layout->addLayout(controls);
 
   auto *maskControls = new QHBoxLayout;
   selectMode = new QCheckBox(tr("Select stations"), this); selectMode->setObjectName("mapSelectStations");
@@ -133,7 +130,6 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   }
   for(auto *button: {maskButton, unmaskButton, clearSelection}) maskControls->addWidget(button);
   maskControls->addStretch();
-  layout->addLayout(maskControls);
   selectionSummary = new QLabel(this); selectionSummary->setObjectName("mapSelectionSummary");
   selectionSummary->setWordWrap(false); maskControls->addWidget(selectionSummary);
 
@@ -170,12 +166,14 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   summary = new QLabel(this); summary->setObjectName("mapSummary"); summary->setWordWrap(true);
   layout->addWidget(summary);
 
-  connect(selectMode, &QCheckBox::toggled, this, [this](bool selecting) {
+  const auto updateSelectionMode = [this] {
+    const bool selecting = selectMode->isChecked();
     plot->setSelectionRectMode(selecting ? QCP::srmCustom : QCP::srmNone);
     plot->setInteraction(QCP::iRangeDrag, !selecting);
     plot->setCursor(selecting ? Qt::CrossCursor : Qt::ArrowCursor);
     for(auto *control: std::vector<QWidget *>{maskGroup, maskButton, unmaskButton, clearSelection, selectionSummary}) setToolVisible(control, selecting);
-  });
+  };
+  connect(selectMode, &QCheckBox::toggled, this, updateSelectionMode);
   connect(plot, &QCustomPlot::mousePress, this, [this](QMouseEvent *event) {
     selectionStart = event->pos(); selectionDragged = false;
     selectionStarted = selectMode->isChecked() && event->button() == Qt::LeftButton &&
@@ -240,8 +238,27 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   addToolGroup(tr("Map tools"), tr("Mask selection"), maskControls);
   addToolGroup(tr("Map appearance"), tr("Symbols and colors"), controls);
   setExportButton("pdf", pdf);
-  setStateRefresh([this] { updatePeriods(); updateMap(); });
+  updateSelectionMode();
+  setStateRefresh([this, updateSelectionMode] { updateSelectionMode(); updatePeriods(); updateMap(); });
 
+}
+
+void PeriodMapWindow::restoreViewState(const QJsonObject &state)
+{
+  // Phase and resistivity use the same impedance component IDs. Restore the
+  // quantity first so the range editors use its units and limits.
+  auto restored = state;
+  auto controls = state.value("controls").toObject();
+  const auto quantity = controls.take(colorBy->objectName()).toObject();
+  int index = colorBy->findText(quantity.value("text").toString());
+  if(index < 0) index = quantity.value("index").toInt(-1);
+  if(index >= 0 && index < colorBy->count()) {
+    const QSignalBlocker block(colorBy);
+    colorBy->setCurrentIndex(index);
+    resetColorRange();
+  }
+  restored["controls"] = controls;
+  WorkspaceView::restoreViewState(restored);
 }
 
 const MTSurveyData *PeriodMapWindow::source() const
@@ -255,7 +272,7 @@ void PeriodMapWindow::setData(const std::shared_ptr<MTSurveyData> &data,
                               const std::map<std::string, MTSurveyData> &loaded)
 {
   const auto selected = dataset->currentData().toString();
-  const auto previousSites = sites;
+  const auto previousSites = std::move(sites);
   if(survey != data) selectedStations.clear();
   survey = data; responses.clear(); sites.clear(); locationError.clear(); coordinatesDescription.clear(); originDescription.clear();
   {
@@ -275,8 +292,7 @@ void PeriodMapWindow::setData(const std::shared_ptr<MTSurveyData> &data,
     const auto geographic = survey->geographic_locations();
     std::vector<std::array<double, 3>> points;
     for(unsigned i = 0; i < geographic.size(); ++i) {
-      if(!std::isfinite(geographic[i][0]) || !std::isfinite(geographic[i][1]) || !std::isfinite(geographic[i][2]) ||
-         geographic[i][0] < -80. || geographic[i][0] > 84. || std::abs(geographic[i][1]) > 180.) continue;
+      if(!SurveyCoordinates::validForUTM(geographic[i])) continue;
       sites.push_back({stationNames[i], {}, {}, {}, {}});
       points.push_back(geographic[i]);
     }
@@ -312,6 +328,12 @@ void PeriodMapWindow::setData(const std::shared_ptr<MTSurveyData> &data,
     } catch(const std::exception &error) {
       sites.clear(); locationError = QString::fromUtf8(error.what());
     }
+  }
+  if(sites.empty()) {
+    renderedCoordinates = {};
+    background->setCoordinates(renderedCoordinates);
+    plot->xAxis->setLabel({});
+    plot->yAxis->setLabel({});
   }
   geometryChanged = sites.size() != previousSites.size();
   for(auto it = selectedStations.begin(); it != selectedStations.end();) {
@@ -429,7 +451,6 @@ void PeriodMapWindow::updateMap(bool fit)
   const bool arrows = realArrows->isChecked() || imagArrows->isChecked();
   for(auto *control: std::vector<QWidget *>{convention, arrowSize, arrowWidth}) setToolVisible(control, arrows);
   setToolVisible(ellipseSize, tensors->isChecked());
-  for(auto *control: std::vector<QWidget *>{maskGroup, maskButton, unmaskButton, clearSelection, selectionSummary}) setToolVisible(control, selectMode->isChecked());
 
   referenceArrow = nullptr;
   selectionGraph = nullptr;

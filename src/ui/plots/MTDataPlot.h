@@ -92,8 +92,6 @@ public:
   QCPRange y_axis_range(bool diagonal = false) const;
   QCPRange fixed_y_axis_range(bool diagonal = false) const;
 
-  std::string get_graph_data_type_name(const QCPGraph *graph) const;
-
 signals:
   void observationsChanged();
   void componentVisibilityChanged();
@@ -115,12 +113,14 @@ protected:
   virtual std::vector<RealDataType> get_graph_data_types(const QCPGraph *graph) const;
 
   void set_graph_data(const std::vector<std::vector<bool>> &mask,
-                      const std::vector<std::vector<double>> &data,
-                      const std::vector<std::vector<double>> &data_err,
-                      const std::vector<double> &frequencies);
+                      const std::vector<dvector> &data,
+                      const std::vector<dvector> &data_err,
+                      const dvector &frequencies,
+                      const std::vector<dvector> &phaseResistivity = {});
 
-  void set_graph_responses(const std::vector<std::vector<double>> &data,
-                           const std::vector<double> &frequencies);
+  void set_graph_responses(const std::vector<dvector> &data,
+                           const dvector &frequencies,
+                           const std::vector<dvector> &phaseResistivity = {});
 
   void set_layout_generic(const std::vector<QString> &data_graph_names,
                           const std::vector<QString> &masked_graph_names);

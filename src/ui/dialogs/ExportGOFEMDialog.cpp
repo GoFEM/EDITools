@@ -27,13 +27,11 @@
 ExportGOFEMDialog::ExportGOFEMDialog(const MTSurveyData &data, QWidget *parent) :
   QDialog(parent),
   ui(new Ui::ExportGOFEMDialog),
-  survey(data),
-  m_periods(data.get_unique_periods())
+  survey(data)
 {
   ui->setupUi(this);
 
-  for(double period: m_periods)
-    ui->periodListWidget->addItem(QString("%1").arg(period));
+  ExportPreview::populatePeriods(ui->periodListWidget, survey);
 
   preview=new ExportPreview(this);
   ui->gridLayout_4->addWidget(preview,0,2,4,1);
@@ -44,7 +42,8 @@ ExportGOFEMDialog::ExportGOFEMDialog(const MTSurveyData &data, QWidget *parent) 
   connect(ui->periodListWidget,&QListWidget::itemSelectionChanged,this,changed);
   for(auto *box:findChildren<QCheckBox*>())
     if(!preview->isAncestorOf(box)) connect(box,&QCheckBox::toggled,this,changed);
-  ui->periodListWidget->selectAll();updatePreview();resize(1020,610);
+  updatePreview();
+  resize(1020, 610);
 }
 
 ExportGOFEMDialog::~ExportGOFEMDialog()
@@ -102,11 +101,9 @@ std::vector<RealDataType> ExportGOFEMDialog::getSelectedDataTypes() const
 
 std::vector<double> ExportGOFEMDialog::getSelectedPeriods() const
 {
-  auto selected = ui->periodListWidget->selectionModel()->selectedIndexes();
-
   std::vector<double> selected_periods;
-  for(auto index: selected)
-    selected_periods.push_back(m_periods[index.row()]);
+  for(auto *item: ui->periodListWidget->selectedItems())
+    selected_periods.push_back(item->data(Qt::UserRole).toDouble());
 
   return selected_periods;
 }

@@ -4,12 +4,13 @@
 #include <QWidget>
 class QLabel;
 class QCheckBox;
-class QTabWidget;
+class QListWidget;
 class QTableWidget;
 class ExportPreview : public QWidget {
   Q_OBJECT
 public:
   explicit ExportPreview(QWidget *parent = nullptr);
+  static void populatePeriods(QListWidget *list, const MTSurveyData &survey);
   bool update(const MTSurveyData &survey, const NativeMT::Options &options, SurveyExport::Format format);
   const NativeMT::Export &result() const { return prepared; }
 signals:

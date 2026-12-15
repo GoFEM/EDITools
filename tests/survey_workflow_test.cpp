@@ -3,7 +3,10 @@
 #include "ui/dialogs/ExportPreview.h"
 #include "ui/dialogs/ExportNativeMTDialog.h"
 #include "ui/dialogs/ExportGOFEMDialog.h"
+#include "ui/analysis/PeriodLayoutWindow.h"
 #include "ui/analysis/StationComparisonWindow.h"
+#include "ui/plots/ApparentResistivityPlot.h"
+#include "ui/plots/PhasePlot.h"
 #include "qcustomplot.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -15,6 +18,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <fstream>
@@ -141,6 +145,17 @@ void exportChecks(const std::shared_ptr<MTSurveyData> &survey) {
   const auto native = SurveyExport::prepare(*survey, options, SurveyExport::Format::Native);
   const auto gofem = SurveyExport::prepare(*survey, options, SurveyExport::Format::GoFEM);
   check(!survey->coordinates().utm, "Preview changed saved projection");
+  survey->set_active_flag("C", true);
+  for(auto format : {SurveyExport::Format::Native, SurveyExport::Format::GoFEM}) {
+    bool rejected = false;
+    try {
+      SurveyExport::prepare(*survey, options, format);
+    } catch (const std::runtime_error &error) {
+      rejected = QString::fromUtf8(error.what()).contains("Non-finite model coordinates");
+    }
+    check(rejected, "Export accepted an enabled receiver without coordinates");
+  }
+  survey->set_active_flag("C", false);
   check(native.observations.size() == 14 && native.masked == 2 && native.receivers.size() == 2,
         "Export selection or counts wrong");
   check(native.receivers.at("A")[2] == -100. && gofem.receivers.at("A")[2] == 100.,
@@ -174,6 +189,53 @@ void exportChecks(const std::shared_ptr<MTSurveyData> &survey) {
   check(legacy.exportPreview().result().observations.size() == 6, "GoFEM dialog preview incorrect");
   if (!artifact.isEmpty())
     legacy.grab().save(artifact + "/gofem-preview.png");
+}
+void transferFunctionErrors() {
+  MTStationData station;
+  station.set_size(4, true);
+  station.set_frequencies({1., 2., 4., 8.});
+  for(double f : station.frequencies()) {
+    station.set_data(f, {RhoZxy, PhsZxy}, {100. * f, 30. + f}, {f, 2. * f});
+    if(f == 2. || f == 8.) station.set_data_mask(RealZxy, f, false);
+  }
+  QCustomPlot rhoPlot, phasePlot;
+  ApparentResistivityPlot rho(&rhoPlot);
+  PhasePlot phase(&phasePlot);
+  rho.set_observed_data(station);
+  phase.set_observed_data(station);
+  for(auto *plot : {&rhoPlot, &phasePlot}) {
+    for(int index : {1, 5}) {
+      auto *graph = plot->graph(index);
+      QCPErrorBars *bars = nullptr;
+      for(auto *candidate : plot->findChildren<QCPErrorBars *>())
+        if(candidate->dataPlottable() == graph) bars = candidate;
+      check(bars && bars->data()->size() == 2 && graph->dataCount() == 2, "Missing TF uncertainties");
+      for(int i = 0; i < 2; ++i) {
+        const double frequency = 1. / graph->data()->at(i)->key;
+        check(bars->data()->at(i).errorPlus == (plot == &rhoPlot ? frequency : 2. * frequency),
+              "Incorrect uncertainty after sorting active or masked periods");
+      }
+    }
+  }
+}
+void periodHoverChecks(const std::shared_ptr<MTSurveyData> &survey) {
+  PeriodLayoutWindow window(nullptr, {});
+  window.setData(survey);
+  control<QComboBox>(window, "layoutGridMode")->setCurrentIndex(1);
+  control<QTabWidget>(window, "layoutTabs")->setCurrentIndex(1);
+  control<QPushButton>(window, "layoutPreview")->click();
+  window.show();
+  QApplication::processEvents();
+  auto *plot = control<QCustomPlot>(window, "layoutTargetPlot");
+  auto hover = [plot](int row, double period) {
+    const QPointF point(plot->xAxis->coordToPixel(period), plot->yAxis->coordToPixel(row));
+    QMouseEvent move(QEvent::MouseMove, point, point, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(plot, &move);
+    return plot->toolTip();
+  };
+  check(hover(0, 1.).startsWith("A · 1 s · Masked") && hover(1, .1).startsWith("B · 0.1 s · Existing"),
+        "Target hover showed the wrong station, period or mask");
+  check(hover(1, .5) == "B", "Target hover showed a distant sample");
 }
 void comparisonChecks(const std::shared_ptr<MTSurveyData> &survey) {
   StationComparisonWindow window;
@@ -212,20 +274,28 @@ void comparisonChecks(const std::shared_ptr<MTSurveyData> &survey) {
   check(neighbour, "Neighbour is missing from map");
   const auto point = neighbour->data()->constBegin();
   const QPointF click(map->xAxis->coordToPixel(point->key), map->yAxis->coordToPixel(point->value));
-  QMouseEvent press(QEvent::MouseButtonPress, click, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-  QMouseEvent release(QEvent::MouseButtonRelease, click, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+  QMouseEvent press(QEvent::MouseButtonPress, click, map->mapToGlobal(click), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+  QMouseEvent release(QEvent::MouseButtonRelease, click, map->mapToGlobal(click), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
   QApplication::sendEvent(map, &press);
   QApplication::sendEvent(map, &release);
   check(list->item(1)->checkState() == Qt::Checked && plot->graphCount() == 2,
         "Map click did not toggle station curves");
-  control<QComboBox>(window, "compareFamily")->setCurrentIndex(1);
+  auto *family = control<QComboBox>(window, "compareFamily");
+  auto *component = control<QComboBox>(window, "compareComponent");
+  family->setCurrentIndex(1);
   check(plot->graph(0)->pen().widthF() > plot->graph(1)->pen().widthF(),
         "Changing curve family lost the neighbour highlight");
   check(plot->graph(0)->dataCount() == 2 && plot->graph(0)->data()->at(0)->value == 0.,
         "Valid zero tipper omitted");
   control<QCheckBox>(window, "compareErrors")->setChecked(true);
   check(plot->plottableCount() == 4, "Comparison errors missing");
-  control<QComboBox>(window, "compareFamily")->setCurrentIndex(0);
+  component->setCurrentText("Y");
+  const auto tipper = window.saveViewState();
+  family->setCurrentIndex(0);
+  window.restoreViewState(tipper);
+  check(family->currentIndex() == 1 && component->currentText() == "Y" && component->count() == 2,
+        "Restoring Tipper Y selected the wrong comparison component");
+  family->setCurrentIndex(0);
   const auto artifact = qEnvironmentVariable("EDITOOLS_TEST_ARTIFACT_DIR");
   if (!artifact.isEmpty())
     window.grab().save(artifact + "/station-comparison.png");
@@ -314,6 +384,8 @@ int main(int argc, char **argv) {
     auto survey = fixture(directory.path());
     historyChecks(survey);
     exportChecks(survey);
+    transferFunctionErrors();
+    periodHoverChecks(survey);
     comparisonChecks(survey);
     exportNameChecks(directory.path());
   } catch (const std::exception &e) {

@@ -55,12 +55,10 @@ void MainWindow::setupWorkspace() {
       analysis->setSharedMapActive(false, mapCoordinates);
     if (!restoringWorkspace) {
       closedViews.append(workspaceSnapshot(view));
+      findChild<QAction *>("actionReopen_view")->setEnabled(true);
       if (closedViews.size() > 20)
         closedViews.removeFirst();
     }
-    if (auto *v = dynamic_cast<WorkspaceView *>(view))
-      if (v->centralMaps().contains(sharedMapHost->currentWidget()))
-        sharedMapHost->setCurrentWidget(ui->mapPlot);
     if (ribbon)
       ribbon->releaseContext(workspaces->id(view));
   });
@@ -137,7 +135,6 @@ WorkspaceView *MainWindow::createWorkspaceView(const QString &type) {
     settings.names = mapStationNames->isChecked();
     view->setDisplaySettings(settings);
     view->setLinkTensorMasks(linkTensorMasksAction->isChecked());
-    lastPeriodMap = view;
     return view;
   }
   if (type == "fit")
@@ -160,7 +157,6 @@ WorkspaceView *MainWindow::createWorkspaceView(const QString &type) {
     view->setFitOptions(rhoPlusOptions);
     view->setHistory(history.get());
     view->setData(mtSurvey, currentStationName());
-    lastImpedanceValidity = view;
     return view;
   }
   if (type == "average")
@@ -210,7 +206,7 @@ QWidget *MainWindow::openWorkspace(const QString &type, bool create, const QJson
   });
   view->setEmbedded();
   view->markSurveyDirty();
-  refreshWorkspace(view);
+  view->refreshSurvey(mtSurvey, mtResponses);
   QString title = saved["title"].toString();
   if (title.isEmpty()) {
     title = view->windowTitle();
@@ -230,10 +226,13 @@ QWidget *MainWindow::openWorkspace(const QString &type, bool create, const QJson
     if (view == activeAnalysis())
       updateWorkspaceActions();
   });
-  connect(view, &WorkspaceView::stationActivated, this, [this](const QString &name) {
+  connect(view, &WorkspaceView::stationActivated, this, [this, view](const QString &name) {
+    if (view != activeAnalysis()) return;
     const auto items = ui->stationList->findItems(name, Qt::MatchExactly);
-    if (!items.isEmpty())
-      ui->stationList->setCurrentItem(items.front(), 0, QItemSelectionModel::NoUpdate);
+    if (!items.isEmpty()) {
+      ui->stationList->setCurrentItem(items.front(), 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+      ui->stationList->scrollToItem(items.front());
+    }
   });
   workspaces->addView(view, type, title, saved["id"].toString());
   if (ribbon && !restoringWorkspace)
@@ -250,30 +249,22 @@ WorkspaceView *MainWindow::activeAnalysis() const {
   return workspaces ? dynamic_cast<WorkspaceView *>(workspaces->currentWidget()) : nullptr;
 }
 
-void MainWindow::refreshWorkspace(QWidget *widget) {
-  if (auto *view = dynamic_cast<WorkspaceView *>(widget)) {
-    view->refreshSurvey(mtSurvey, mtResponses);
-    if (view == activeAnalysis())
-      syncCentralMap();
-  }
-}
-
 void MainWindow::activateWorkspace() {
   if (!ribbon || !workspaces->currentWidget())
     return;
   auto *view = workspaces->currentWidget();
-  refreshWorkspace(view);
+  auto *analysis = activeAnalysis();
+  if (analysis) analysis->refreshSurvey(mtSurvey, mtResponses);
   // Release the previous overlay before the next view captures map interactions.
   for (int i = 0; i < workspaces->count(); ++i)
     if (auto *analysis = dynamic_cast<WorkspaceView *>(workspaces->widget(i)))
       if (analysis != view)
         analysis->setSharedMapActive(false, mapCoordinates);
-  if (auto *analysis = activeAnalysis()) {
+  if (analysis) {
     analysis->setSharedMapActive(true, mapCoordinates);
     analysis->selectStation(currentStationName());
   }
   syncCentralMap();
-  auto *analysis = activeAnalysis();
   ribbon->setContext(workspaces->id(view), analysis ? analysis->toolPages() : tfTools);
   updateWorkspaceActions();
 }
@@ -289,16 +280,24 @@ void MainWindow::updateWorkspaceActions() {
   }
 }
 
-void MainWindow::syncCentralMap() {
+void MainWindow::syncCentralMap(bool refreshCoordinates) {
   if (!sharedMapHost || !workspaces)
     return;
   auto *view = activeAnalysis();
   auto *map = view ? view->centralMap() : nullptr;
-  sharedMapHost->setCurrentWidget(map ? map : ui->mapPlot);
+  auto *target = map ? map : ui->mapPlot;
+  if (!refreshCoordinates && target == sharedMapHost->currentWidget()) return;
+  sharedMapHost->setCurrentWidget(target);
   if (auto *controls = findChild<QWidget *>("surveyMapControls"))
     controls->setVisible(!map);
-  if (mtSurvey)
-    updateStationCoordinates(map ? view->centralMapCoordinates() : mapCoordinates);
+  if (!mtSurvey) return;
+  if (map) {
+    const auto coordinates = view->centralMapCoordinates();
+    updateStationCoordinates(coordinates, coordinates.transform(mtSurvey->geographic_locations(),
+                                                               SurveyCoordinates::InvalidPosition::MarkMissing));
+  } else {
+    updateStationCoordinates(mapCoordinates, mapHandler->locations());
+  }
 }
 
 QJsonObject MainWindow::workspaceSnapshot(QWidget *view) const {

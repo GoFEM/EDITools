@@ -54,9 +54,6 @@
 #include <locale>
 #include <sstream>
 
-void period_resampling_tests(const QString &directory);
-void edi_import_interpolation_tests(const QString &directory);
-void group_mask_tests(const QString &directory);
 
 namespace {
 void check(bool ok, const std::string &message)
@@ -73,9 +70,9 @@ template<class T> T *widget(QWidget &parent, const char *name)
 void map_gesture(QCustomPlot *plot, QPointF start, QPointF end, bool drag = false,
                  Qt::KeyboardModifiers modifiers = Qt::NoModifier)
 {
-  QMouseEvent press(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton, modifiers);
-  QMouseEvent move(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton, modifiers);
-  QMouseEvent release(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton, modifiers);
+  QMouseEvent press(QEvent::MouseButtonPress, start, plot->mapToGlobal(start), Qt::LeftButton, Qt::LeftButton, modifiers);
+  QMouseEvent move(QEvent::MouseMove, end, plot->mapToGlobal(end), Qt::NoButton, Qt::LeftButton, modifiers);
+  QMouseEvent release(QEvent::MouseButtonRelease, end, plot->mapToGlobal(end), Qt::LeftButton, Qt::NoButton, modifiers);
   QApplication::sendEvent(plot, &press);
   if(drag) QApplication::sendEvent(plot, &move);
   QApplication::sendEvent(plot, &release);
@@ -134,7 +131,6 @@ void write_edi(const QString &path, const std::vector<double> &frequencies)
 }
 void edi_import_tests(const QString &directory)
 {
-  edi_import_interpolation_tests(directory);
   const auto a = directory + "/EDI_A.edi", b = directory + "/EDI_B.edi", c = directory + "/EDI_C.edi";
   write_edi(a, {1., .1}); write_edi(b, {1. / 1.0005, .1}); write_edi(c, {1. / 1.0013});
   std::vector<std::string> paths{a.toStdString(), b.toStdString(), c.toStdString()};
@@ -1412,6 +1408,18 @@ void period_maps(const QString &directory)
   widget<QDoubleSpinBox>(wideMap, "mapColorMin")->setValue(1000.);
   widget<QDoubleSpinBox>(wideMap, "mapColorMax")->setValue(1e7);
   const auto settings = wideMap.displaySettings();
+  {
+    PeriodMapWindow restored(nullptr);
+    restored.setData(wide, {});
+    restored.restoreViewState(wideMap.saveViewState());
+    const auto rho = restored.displaySettings();
+    check(rho.colorBy == 3 && rho.colorMin == 1000. && rho.colorMax == 1e7,
+          "Restored resistivity map clipped its limits to a phase range");
+    colorBy->setCurrentIndex(7);
+    restored.restoreViewState(wideMap.saveViewState());
+    check(restored.displaySettings().colorBy == 7, "Restored XY phase as XY resistivity");
+    wideMap.setDisplaySettings(settings);
+  }
   wideReport.useMapSettings = true; wideReport.mapSettings = settings;
   check(SurveyReport::write_pdf(directory + "/scalar-map.pdf", *wide, nullptr, wideReport, [&](unsigned done, unsigned) {
     if(done) for(auto *top: QApplication::topLevelWidgets()) if(top != &wideMap && top != &window)
@@ -1431,7 +1439,6 @@ void period_maps(const QString &directory)
 
 void station_selection_edits(const QString &directory)
 {
-  group_mask_tests(directory);
   auto survey = std::make_shared<MTSurveyData>();
   const auto data = directory + "/delete-stations.gofem", project = directory + "/delete-stations.mtd";
   std::string rows;
@@ -1504,7 +1511,11 @@ void station_selection_edits(const QString &directory)
 void resampling_project_workflow(const QString &directory)
 {
   auto survey = std::make_shared<MTSurveyData>();
-  survey->load_from_gofem((directory + "/resampling-input.gofem").toStdString());
+  const auto input = directory + "/layout-source.gofem";
+  write(input, "RealZxy 1 PW A 1 .1\nImagZxy 1 PW A 1 .1\n"
+               "RealZxy .25 PW A 3 .3\nImagZxy .25 PW A 5 .3\n"
+               "RealZxy .01 PW A 8 .5\nImagZxy .01 PW A 9 .5\n");
+  survey->load_from_gofem(input.toStdString());
   for(const auto &name: survey->get_stations_names()) survey->get_station_data(name).set_position({{55., 9., 100.}});
   const auto original = directory + "/layout-original.mtd", saved = directory + "/layout-copy.mtd";
   {
@@ -1660,6 +1671,26 @@ void station_table(const QString &directory)
   check(table->currentItem()->data(1, Qt::DisplayRole).toUInt() == 6 && table->topLevelItem(0)->data(1, Qt::DisplayRole).toUInt() == 1, "Sorted period counts became stale after decimation");
   widget<QAction>(window, "actionUndo")->trigger();
   check(table->currentItem()->data(1, Qt::DisplayRole).toUInt() == 12, "Undo did not restore table period counts");
+
+  widget<QComboBox>(window, "mapCoordinateSwitch")->setCurrentIndex(1);
+  auto *tabs = widget<WorkspaceTabs>(window, "workspaceTabs");
+  tabs->setTabText(0, "Previous survey");
+  survey->get_station_data("C").set_position({{NAN, NAN, NAN}});
+  { std::ofstream file(project.toStdString(), std::ios::binary); boost::archive::binary_oarchive archive(file); archive << survey << std::map<std::string, MTSurveyData>{}; }
+  file_action(window, "actionLoad_project", {project});
+  check(tabs->tabText(0) == "TF view" && table->selectedItems().size() == 1, "Legacy project inherited previous workspace");
+  widget<QAction>(window, "actionPeriod_maps")->trigger();
+  check(table->headerItem()->text(2) == "Easting (m)" && table->findItems("A", Qt::MatchExactly).front()->text(2).toDouble() > 1000.,
+        "A missing position prevented valid stations from displaying UTM coordinates");
+  check(table->findItems("C", Qt::MatchExactly).front()->text(2) == "—", "Invalid station projected on period map");
+  tabs->closeCurrent();
+  check(table->headerItem()->text(2) == "Latitude (°)", "Closing the map did not restore the survey coordinates");
+  widget<QComboBox>(window, "mapCoordinateSwitch")->setCurrentIndex(1);
+  table->setCurrentItem(table->findItems("C", Qt::MatchExactly).front());
+  const auto *map = widget<QCustomPlot>(window, "mapPlot");
+  check(map->graph(0)->dataCount() == 2 && !map->graph(1)->dataCount(), "Missing coordinates became a selectable UTM point");
+  check(table->headerItem()->text(2) == "Easting (m)" && table->currentItem()->text(2) == "—",
+        "Selecting an unlocated site changed the shared map frame");
 }
 
 void tf_view_controls(MainWindow &window, const QString &directory, const QString &project)
@@ -2112,8 +2143,8 @@ void workflow(const QString &directory)
   rho.graph(1)->setSelection(QCPDataSelection(QCPDataRange(0, 1)));
   auto *xy = component_box(rho, 1);
   const QPointF position(6, xy->height() / 2);
-  QMouseEvent press(QEvent::MouseButtonPress, position, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-  QMouseEvent release(QEvent::MouseButtonRelease, position, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+  QMouseEvent press(QEvent::MouseButtonPress, position, xy->mapToGlobal(position), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+  QMouseEvent release(QEvent::MouseButtonRelease, position, xy->mapToGlobal(position), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
   QApplication::sendEvent(xy, &press);
   QApplication::sendEvent(xy, &release);
   check(!xy->isChecked(), "Clicking a legend checkbox did not hide the component");
@@ -2344,6 +2375,9 @@ void workspace_tabs(const QString &directory)
   check(widget<QTableWidget>(*first, "profileStations")->rowCount() == 2, "Changing UTM origin erased corridor");
   widget<QTableWidget>(*first, "profileStations")->setCurrentCell(1, 0);
   check(tabs->currentWidget() == first && widget<QTreeWidget>(window, "stationList")->currentItem()->text(0) == "WS_B", "Profile station selection did not update TF in place");
+  const auto *selectedStations = widget<QTreeWidget>(window, "stationList");
+  check(selectedStations->currentItem()->isSelected() && selectedStations->selectedItems().size() == 1,
+        "Profile selection left other stations highlighted");
   const int profileSamples = widget<QCustomPlot>(*first, "profileSection0")->property("profileSampleCount").toInt();
   tabs->setCurrentIndex(0); widget<QAction>(window, "actionLink_tensor_masks")->setChecked(false);
   auto *rho = widget<QCustomPlot>(window, "plot11"); rho->graph(1)->setSelection(QCPDataSelection(QCPDataRange(0, 1)));
@@ -2375,6 +2409,7 @@ void workspace_tabs(const QString &directory)
     }
     if(QString(action) == "actionFit_statistics") {
       auto *view = dynamic_cast<WorkspaceView *>(tabs->currentWidget());
+      check(!view->findChild<QTabWidget *>("fitSpatialTabs"), "Redundant tabs around the embedded heatmaps");
       check(view->centralMaps().size() == 2 && mapHost->currentWidget() == view->centralMaps()[0], "RMS map A did not use the shared map area");
       widget<QComboBox>(*view, "sharedMapChoice")->setCurrentIndex(1);
       check(mapHost->currentWidget() == view->centralMaps()[1] && !view->centralMaps()[0]->isVisible(), "RMS selector displayed more than one map");
@@ -2385,7 +2420,7 @@ void workspace_tabs(const QString &directory)
     if(QString(action) == "actionCompare_stations") {
       check(visibleOverlay("comparisonMapOverlay"), "Neighbour markers did not move to shared map");
       auto *comparison = tabs->currentWidget();
-      check(!comparison->findChild<QCustomPlot *>("compareMap") && !widget<QCustomPlot>(*comparison, "compareExportMap")->isVisible(), "Neighbours retained a duplicate visible map");
+      check(!comparison->findChild<QCustomPlot *>("compareMap") && !comparison->findChild<QCustomPlot *>("compareExportMap"), "Neighbours retained a duplicate map");
       auto *choices = widget<QListWidget>(*comparison, "compareStations");
       select_station(window, "WS_A");
       check(widget<QLabel>(*comparison, "compareReference")->text() == "WS_A" &&
@@ -2437,6 +2472,11 @@ void workspace_tabs(const QString &directory)
   check(reopened && widget<QTableWidget>(*reopened, "profileStations")->rowCount() == 2, "Reopen lost profile line");
   restoredTabs->setCurrentIndex(0); restoredTabs->closeCurrent(); check(restoredTabs->count() == count, "TF tab was closable");
   file_action(restored, "actionLoad_project", {path}); check(restoredTabs->count() == count, "Reload duplicated workspace views");
+  restoredTabs->setCurrentIndex(0);
+  auto *reopen = widget<QAction>(restored, "actionReopen_view");
+  check(!reopen->isEnabled(), "Reopen retained the previous project's closed tabs");
+  restoredTabs->tabCloseRequested(count - 1);
+  check(reopen->isEnabled(), "Closing a background tab left Reopen disabled");
 }
 
 void real_run(const QString &project, const QString &directory, const QString &screenshot, bool mixed)
@@ -2543,9 +2583,6 @@ void real_run(const QString &project, const QString &directory, const QString &s
     widget<QDoubleSpinBox>(*analysis, "fitHeatRangeMax")->setValue(5.);
     widget<QTabWidget>(*analysis, "fitTabs")->setCurrentIndex(2);
     QApplication::processEvents();
-    check(analysis->grab().save(screenshot + ".spatial.png"), "Could not save spatial preview");
-    widget<QTabWidget>(*analysis, "fitSpatialTabs")->setCurrentIndex(1);
-    QApplication::processEvents();
     check(analysis->grab().save(screenshot + ".heatmaps.png"), "Could not save heatmap preview");
     file_action(*analysis, "fitSavePdf", {screenshot + ".statistics.pdf"});
   }
@@ -2618,7 +2655,22 @@ int main(int argc, char **argv)
   try {
     check(directory.isValid(), "No temporary directory");
     if(argc >= 3) real_run(argv[1], argv[2], argc >= 4 ? argv[3] : QString(), argc >= 5 && QString(argv[4]) == "mixed");
-    else { station_table(directory.path()); workspace_tabs(directory.path()); tensor_strip(); station_selection_edits(directory.path()); rho_plus_overlay(directory.path()); map_backgrounds(directory.path()); linked_mask_tests(directory.path()); edi_import_tests(directory.path()); statistics(directory.path()); gofem_responses(directory.path()); period_maps(directory.path()); period_resampling_tests(directory.path()); resampling_project_workflow(directory.path()); survey_reports(directory.path()); workflow(directory.path()); }
+    else {
+      station_table(directory.path());
+      workspace_tabs(directory.path());
+      tensor_strip();
+      station_selection_edits(directory.path());
+      rho_plus_overlay(directory.path());
+      map_backgrounds(directory.path());
+      linked_mask_tests(directory.path());
+      edi_import_tests(directory.path());
+      statistics(directory.path());
+      gofem_responses(directory.path());
+      period_maps(directory.path());
+      resampling_project_workflow(directory.path());
+      survey_reports(directory.path());
+      workflow(directory.path());
+    }
     std::cout << "Response import, curves and project workflow checks passed.\n";
   } catch(const std::exception &e) {
     std::cerr << e.what() << '\n';

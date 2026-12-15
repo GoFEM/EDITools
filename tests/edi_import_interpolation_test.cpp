@@ -39,7 +39,7 @@ PeriodResampling::Status status(const MTSurveyData &survey, unsigned component, 
 }
 }
 
-void edi_import_interpolation_tests(const QString &directory) {
+void runTest(const QString &directory) {
   const auto path = directory + "/import-layout.gofem";
   {
     std::ofstream out(path.toStdString()); out << std::setprecision(17);

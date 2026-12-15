@@ -314,8 +314,7 @@ struct NativeMTStationAccess {
     } else if(observable.find("induction_") == 0) {
       if(!s.T_mask.at(c).at(f)) return Masked;
       value = std::string(m.component) == "real" ? s.T.at(c).at(f).real() : s.T.at(c).at(f).imag();
-      // The legacy plot floor replaces tipper errors. Native export retains
-      // measured uncertainties when larger than that absolute floor.
+      // Older projects may have stored the absolute floor alone here.
       error = s.T_err.at(c).at(f);
       if(!std::isfinite(s.T_err_floor.at(c).at(f)))
         error = s.T_err_floor.at(c).at(f);

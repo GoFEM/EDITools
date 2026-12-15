@@ -46,7 +46,6 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   resize(1180, 760);
   auto *layout = new QVBoxLayout(this);
   auto *controls = new QHBoxLayout;
-  layout->addLayout(controls);
   controls->addWidget(new QLabel(tr("Reference"), this));
   anchor = new QComboBox(this);
   anchor->setObjectName("compareAnchor");
@@ -72,6 +71,7 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   controls->addWidget(family);
   component = new QComboBox(this);
   component->setObjectName("compareComponent");
+  populateComponents(family->currentIndex());
   controls->addWidget(component);
   errors = new QCheckBox(tr("Errors"), this);
   errors->setObjectName("compareErrors");
@@ -88,14 +88,16 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   stations->setToolTip(tr("Select a row to highlight its curves. One checkbox per station controls visibility. Colours identify stations. "
                           "Distances are from the reference; phases retain the stored convention. Masked, "
                           "missing and disabled samples are omitted without connecting across gaps."));
-  map = new QCustomPlot(left);
-  map->setObjectName(sharedMap ? "compareExportMap" : "compareMap");
-  map->xAxis->ticker()->setTickCount(3);
-  map->setMinimumSize(280, 240);
-  if(sharedMap) map->hide(); else leftLayout->addWidget(map, 1);
-  background = new MapBackground(map);
-  map->setInteractions(QCP::iRangeDrag | QCP::iRangeZoom);
-  map->setToolTip(tr("Click a station to toggle its curves. Pan and zoom to inspect the survey."));
+  if (!sharedMap) {
+    map = new QCustomPlot(left);
+    map->setObjectName("compareMap");
+    map->xAxis->ticker()->setTickCount(3);
+    map->setMinimumSize(280, 240);
+    leftLayout->addWidget(map, 1);
+    background = new MapBackground(map);
+    map->setInteractions(QCP::iRangeDrag | QCP::iRangeZoom);
+    map->setToolTip(tr("Click a station to toggle its curves. Pan and zoom to inspect the survey."));
+  }
   auto *right = new QWidget(splitter);
   auto *plots = new QVBoxLayout(right);
   plots->setContentsMargins(0, 0, 0, 0);
@@ -122,15 +124,11 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   connect(stations, &QListWidget::currentItemChanged, this, [this] { highlightStation(); });
   connect(errors, &QCheckBox::toggled, this, [this] { draw(); });
   connect(component, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { draw(); });
-  connect(family, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
-    const QSignalBlocker block(component);
-    component->clear();
-    component->addItems(family->currentIndex() == 1 ? QStringList{"X", "Y"}
-                                                    : QStringList{"XX", "XY", "YX", "YY"});
-    component->setCurrentIndex(family->currentIndex() == 1 ? 0 : 1);
+  connect(family, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
+    populateComponents(index);
     draw();
   });
-  connect(map, &QCustomPlot::plottableClick, this, [this](QCPAbstractPlottable *plot, int, QMouseEvent *) {
+  if (map) connect(map, &QCustomPlot::plottableClick, this, [this](QCPAbstractPlottable *plot, int, QMouseEvent *) {
     for (int i = 0; i < stations->count(); ++i)
       if (stations->item(i)->data(Qt::UserRole).toString() == plot->name()) {
         auto *item = stations->item(i);
@@ -159,18 +157,26 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
       }
     });
   }
-  component->addItems({"XX", "XY", "YX", "YY"});
-  component->setCurrentIndex(1);
   addToolGroup(tr("Comparison tools"), tr("Stations and curves"), controls);
-  setStateRefresh([this] {
-    const auto selected = component->currentText(); const QSignalBlocker block(component);
-    component->clear(); component->addItems(family->currentIndex() == 1 ? QStringList{"X", "Y"} : QStringList{"XX", "XY", "YX", "YY"});
-    component->setCurrentIndex(std::max(0, component->findText(selected))); rebuild();
-  });
+  setStateRefresh([this] { rebuild(); });
   connect(anchor, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { emit stationActivated(anchor->currentText()); });
 }
 StationComparisonWindow::~StationComparisonWindow() {
   setSharedMapActive(false, sharedCoordinates); delete overlay.data();
+}
+void StationComparisonWindow::populateComponents(int familyIndex) {
+  const QSignalBlocker block(component);
+  component->clear();
+  component->addItems(familyIndex == 1 ? QStringList{"X", "Y"} : QStringList{"XX", "XY", "YX", "YY"});
+  component->setCurrentIndex(familyIndex == 1 ? 0 : 1);
+}
+void StationComparisonWindow::restoreViewState(const QJsonObject &state) {
+  // The generic restore blocks editor signals, so it needs the saved family's choices first.
+  const auto saved = state.value("controls").toObject().value(family->objectName()).toObject();
+  const int index = family->findText(saved.value("text").toString());
+  if (index >= 0 && index != family->currentIndex())
+    populateComponents(index);
+  WorkspaceView::restoreViewState(state);
 }
 void StationComparisonWindow::setSharedMapActive(bool active, const SurveyCoordinates &coordinates) {
   if(!overlay) return;
@@ -306,10 +312,12 @@ void StationComparisonWindow::selectNearest() {
 }
 void StationComparisonWindow::draw() {
   const QSignalBlocker block(stations);
-  for (auto *plot : {map, first, second})
+  if (map) map->clearPlottables();
+  for (auto *plot : {first, second})
     plot->clearPlottables();
   if (!survey || !stations->count()) {
-    for (auto *plot : {map, first, second})
+    if (map) map->replot();
+    for (auto *plot : {first, second})
       plot->replot();
     status->clear();
     updateSharedMap();
@@ -334,10 +342,12 @@ void StationComparisonWindow::draw() {
   second->yAxis->setLabel(mode == 0 ? tr("Phase (°)") : tr("Imaginary tipper"));
   second->setVisible(mode != 2);
   auto coordinates = survey->coordinates();
-  background->setCoordinates(coordinates);
-  background->setTopography(survey->topography());
-  map->xAxis->setLabel(coordinates.utm ? tr("East (m)") : tr("Longitude (°)"));
-  map->yAxis->setLabel(coordinates.utm ? tr("North (m)") : tr("Latitude (°)"));
+  if (map) {
+    background->setCoordinates(coordinates);
+    background->setTopography(survey->topography());
+    map->xAxis->setLabel(coordinates.utm ? tr("East (m)") : tr("Longitude (°)"));
+    map->yAxis->setLabel(coordinates.utm ? tr("North (m)") : tr("Latitude (°)"));
+  }
   const auto &origin = survey->get_station_data(anchor->currentText().toStdString()).position();
   unsigned visible = 0, samples = 0;
   double eastMin=INFINITY,eastMax=-INFINITY,northMin=INFINITY,northMax=-INFINITY;
@@ -349,7 +359,7 @@ void StationComparisonWindow::draw() {
     const bool on = item->checkState() == Qt::Checked && station.active();
     const auto color = stationColor(int(std::lower_bound(names.begin(), names.end(), name) - names.begin()));
     item->setForeground(on ? color : QColor(Qt::gray));
-    if (located(station.position()))
+    if (map && located(station.position()))
       try {
         auto p = coordinates.transform({station.position()}).front();
         if (!coordinates.utm && located(origin))
@@ -406,6 +416,7 @@ void StationComparisonWindow::draw() {
     }
   }
   for (auto *plot : {map, first, second}) {
+    if (!plot) continue;
     if (plot->graphCount()) {
       if(plot==map) {
         const double span=std::max({eastMax-eastMin,northMax-northMin,coordinates.utm?100.:.01});

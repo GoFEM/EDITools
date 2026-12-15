@@ -19,10 +19,6 @@
 
 #include "core/MTStationData.h"
 
-#include "core/Datum.h"
-
-#include <iomanip>
-#include <fstream>
 #include <algorithm>
 #include <math.h>
 
@@ -144,35 +140,34 @@ void MTStationData::set_data(double frequency,
     });
   if(it == freqs.end())
     return;
-  const auto fidx = std::distance(freqs.begin(), it);
-
+  const auto index = std::distance(freqs.begin(), it);
   for(unsigned i = 0; i < types.size(); ++i)
-  {
-    const auto type = types[i];
-    const auto column = type_to_column_table.find(type);
-    if(column == type_to_column_table.end()) continue;
-    const unsigned c = column->second;
-    switch(type) {
-    case RealZxx: case RealZxy: case RealZyx: case RealZyy:
-      Z[c][fidx].real(values[i]); Z_err[c][fidx] = errors[i]; break;
-    case ImagZxx: case ImagZxy: case ImagZyx: case ImagZyy:
-      Z[c][fidx].imag(values[i]); Z_err[c][fidx] = errors[i]; break;
-    case RealTzx: case RealTzy:
-      T[c][fidx].real(values[i]); T_err[c][fidx] = errors[i]; break;
-    case ImagTzx: case ImagTzy:
-      T[c][fidx].imag(values[i]); T_err[c][fidx] = errors[i]; break;
-    case PTxx: case PTxy: case PTyx: case PTyy:
-      PT[c][fidx] = values[i]; PT_err[c][fidx] = errors[i]; break;
-    case RhoZxx: case RhoZxy: case RhoZyx: case RhoZyy:
-      Rho[c][fidx] = values[i]; Rho_err[c][fidx] = errors[i]; break;
-    case PhsZxx: case PhsZxy: case PhsZyx: case PhsZyy:
-      Phs[c][fidx] = values[i]; Phs_err[c][fidx] = errors[i]; break;
-    default: break;
-    }
-  }
+    set_scalar(types[i], index, values[i], errors[i]);
+}
 
-  T_err_floor = T_err;
-  Z_err_floor = Z_err;
+void MTStationData::set_scalar(RealDataType type, unsigned index, double value, double error)
+{
+  if(index >= freqs.size()) throw std::out_of_range("Invalid station frequency index.");
+  const auto column = type_to_column_table.find(type);
+  if(column == type_to_column_table.end()) return;
+  const unsigned c = column->second;
+  switch(type) {
+  case RealZxx: case RealZxy: case RealZyx: case RealZyy:
+    Z[c][index].real(value); Z_err_floor[c][index] = Z_err[c][index] = error; break;
+  case ImagZxx: case ImagZxy: case ImagZyx: case ImagZyy:
+    Z[c][index].imag(value); Z_err_floor[c][index] = Z_err[c][index] = error; break;
+  case RealTzx: case RealTzy:
+    T[c][index].real(value); T_err_floor[c][index] = T_err[c][index] = error; break;
+  case ImagTzx: case ImagTzy:
+    T[c][index].imag(value); T_err_floor[c][index] = T_err[c][index] = error; break;
+  case PTxx: case PTxy: case PTyx: case PTyy:
+    PT[c][index] = value; PT_err[c][index] = error; break;
+  case RhoZxx: case RhoZxy: case RhoZyx: case RhoZyy:
+    Rho[c][index] = value; Rho_err[c][index] = error; break;
+  case PhsZxx: case PhsZxy: case PhsZyx: case PhsZyy:
+    Phs[c][index] = value; Phs_err[c][index] = error; break;
+  default: break;
+  }
 }
 
 std::vector<std::vector<bool>> MTStationData::impedance_mask(bool includeInactive) const
@@ -293,24 +288,17 @@ void MTStationData::get_phase(std::vector<dvector> &data,
 void MTStationData::get_tipper(std::vector<dvector> &data,
                                std::vector<dvector> &error) const
 {
-  std::vector<dvector> T_real(4, dvector(freqs.size()));
+  data.assign(4, dvector(freqs.size()));
 
   for(unsigned i = 0; i < freqs.size(); ++i)
   {
-    T_real[0][i] = T[0][i].real();
-    T_real[1][i] = T[1][i].real();
-    T_real[2][i] = T[0][i].imag();
-    T_real[3][i] = T[1][i].imag();
+    data[0][i] = T[0][i].real();
+    data[1][i] = T[1][i].real();
+    data[2][i] = T[0][i].imag();
+    data[3][i] = T[1][i].imag();
   }
 
-  std::vector<dvector> T_err_real(4);
-  T_err_real[0] = T_err_floor[0];
-  T_err_real[1] = T_err_floor[1];
-  T_err_real[2] = T_err_floor[0];
-  T_err_real[3] = T_err_floor[1];
-
-  data = T_real;
-  error = T_err_real;
+  error = {T_err_floor[0], T_err_floor[1], T_err_floor[0], T_err_floor[1]};
 }
 
 void MTStationData::get_phase_tensor(std::vector<dvector> &data,
@@ -388,9 +376,8 @@ void MTStationData::apply_error_floor()
   {
     for(size_t j = 0; j < T[i].size(); ++j)
     {
-      const double err = error_floor;
-      //T_err_floor[i][j] = (err > T_err[i][j]) ? err : T_err[i][j];
-      T_err_floor[i][j] = err;
+      const double measured = T_err[i][j];
+      T_err_floor[i][j] = measured >= 0. ? std::max(measured, error_floor) : measured;
     }
   }
 
@@ -493,45 +480,17 @@ std::set<RealDataType> MTStationData::active_types() const
 {
   std::set<RealDataType> types;
 
-  std::vector<RealDataType> types_v = {RealZxx, RealZxy, RealZyx, RealZyy};
-  for(unsigned i = 0; i < Z_mask.size(); ++i)
-  {
-    bool flag = false;
-    for(unsigned j = 0; j < Z_mask[i].size(); ++j)
-    {
-      flag |= Z_mask[i][j];
+  auto add = [&](const std::vector<std::vector<bool>> &masks, std::initializer_list<RealDataType> names) {
+    unsigned i = 0;
+    for(auto name: names) {
+      if(i >= masks.size()) break;
+      const auto &mask = masks[i++];
+      if(std::find(mask.begin(), mask.end(), true) != mask.end()) types.insert(name);
     }
-
-    if(flag)
-      types.insert(types_v[i]);
-  }
-
-  types_v = {RealTzx, RealTzy};
-  for(unsigned i = 0; i < T_mask.size(); ++i)
-  {
-    bool flag = false;
-    for(unsigned j = 0; j < T_mask[i].size(); ++j)
-    {
-      flag |= T_mask[i][j];
-    }
-
-    if(flag)
-      types.insert(types_v[i]);
-  }
-
-  types_v = {PTxx, PTxy, PTyx, PTyy};
-  for(unsigned i = 0; i < PT_mask.size(); ++i)
-  {
-    bool flag = false;
-    for(unsigned j = 0; j < PT_mask[i].size(); ++j)
-    {
-      flag |= PT_mask[i][j];
-    }
-
-    if(flag)
-      types.insert(types_v[i]);
-  }
-
+  };
+  add(Z_mask, {RealZxx, RealZxy, RealZyx, RealZyy});
+  add(T_mask, {RealTzx, RealTzy});
+  add(PT_mask, {PTxx, PTxy, PTyx, PTyy});
   return types;
 }
 
@@ -550,19 +509,6 @@ void MTStationData::propagate_rho_phase_error()
     }
   }
 
-//  for(size_t j = 0; j < Z[0].size(); ++j)
-//  {
-//    std::cerr << freqs[j] << "\t";
-//    for(size_t i = 0; i < Z.size(); ++i)
-//    {
-//      std::cerr << Rho[i][j] << "\t" << Rho_err[i][j] << "\t";
-//    }
-//    for(size_t i = 0; i < Z.size(); ++i)
-//    {
-//      std::cerr << Phs[i][j] << "\t" << Phs_err[i][j] << "\t";
-//    }
-//    std::cerr << "\n";
-//  }
 }
 
 void MTStationData::propagate_phase_tensor_error()
@@ -655,12 +601,6 @@ void MTStationData::propagate_phase_tensor_error()
     PT_err[2][f] = PTt_err[1][0];
     PT_err[3][f] = PTt_err[1][1];
 
-//    std::cerr << freqs[f] << "\t";
-//    for(size_t i = 0; i < Z.size(); ++i)
-//    {
-//      std::cerr << PT[i][f] << "\t" << PT_err[i][f] << "\t";
-//    }
-//    std::cerr << "\n";
   }
 }
 

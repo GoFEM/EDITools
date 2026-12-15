@@ -3,6 +3,9 @@
 #include <QWidget>
 #include <QVector>
 #include <array>
+#include <map>
+#include <set>
+#include <vector>
 
 class MTSurveyData;
 class QCustomPlot;

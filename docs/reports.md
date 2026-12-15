@@ -7,7 +7,7 @@
 
 ## Current plot image
 
-Use **Export → Active view PNG** to save a PNG of the active view. With TF view selected, this includes:
+Use **Export → Active view PNG** to save a PNG of the active view. The TF view image includes
 the station heading, two impedance columns, induction arrows and phase-tensor ellipses. The
 image includes the current zoom, ribbon colors and sizes, component visibility, masks, error bars and
 calculated response overlays. This exports the displayed layout without
@@ -22,8 +22,8 @@ with station names, period coverage, full/partial/masked/missing period counts a
 response fit statistics. Each station page places resistivity, phase, tipper and
 phase-tensor plots beside a map highlighting that station. Station tippers can
 be exported as lines or arrows; masked samples interrupt observation lines.
-PDF station pages retain their own four-plot layout and scalar PT components;
-use **Plot image** when you want the main TF layout.
+PDF station pages use a four-plot layout and scalar PT components. To save the
+main TF layout, select TF view and choose **Export → Active view PNG**.
 
 Local project paths are omitted from the report. Response labels use only the
 filename, without directories or machine names.
@@ -34,7 +34,9 @@ ellipses and induction vectors appear together on the same map. Choose
 observations, the selected response, or both; choose real and/or imaginary
 induction vectors. The dialog previews the total page count. Nearest-period
 matching, tolerance, vector convention, sizes, colors and station labels follow
-the period map tab when open; maps never interpolate or extrapolate. Only
+the active period map. If another view is active, the report uses the rightmost
+open period map. Map pages use the nearest available period within tolerance
+without interpolation or extrapolation. Only
 valid, enabled data appear. Map extents fit each exported page. The UTM zone and
 **origin easting/northing in metres** accompany the overview, station and period
 maps so plotted offsets can be converted back to absolute coordinates.

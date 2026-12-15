@@ -44,7 +44,7 @@ template<class F> void rejects(F action) {
 }
 }
 
-void period_resampling_tests(const QString &directory)
+void runTest(const QString &directory)
 {
   using namespace PeriodResampling;
   const auto path = directory + "/resampling-input.gofem";

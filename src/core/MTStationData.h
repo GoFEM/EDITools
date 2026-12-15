@@ -75,6 +75,8 @@ public:
   bool scalar_value(RealDataType type, unsigned frequency_index, double &value, double &error) const;
 
   void set_frequencies(const std::set<double> &fvalues);
+  // Fill a raw sample on an initialized frequency grid before deriving curves.
+  void set_scalar(RealDataType type, unsigned index, double value, double error);
   void set_data(double frequency,
                 const std::vector<RealDataType> &types,
                 const std::vector<double> &values,

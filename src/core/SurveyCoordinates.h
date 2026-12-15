@@ -18,7 +18,10 @@ struct SurveyCoordinates
   static SurveyCoordinates suggested(const std::vector<std::array<double, 3>> &geographic);
   static SurveyCoordinates calculate(const std::vector<std::array<double, 3>> &geographic,
                                      int zone, bool north, bool centered);
-  std::vector<std::array<double, 3>> transform(const std::vector<std::array<double, 3>> &geographic) const;
+  enum class InvalidPosition { Reject, MarkMissing };
+  static bool validForUTM(const std::array<double, 3> &position);
+  std::vector<std::array<double, 3>> transform(const std::vector<std::array<double, 3>> &geographic,
+                                             InvalidPosition invalid = InvalidPosition::Reject) const;
   std::vector<std::array<double, 3>> inverse(const std::vector<std::array<double, 3>> &projected) const;
   std::string description() const;
 

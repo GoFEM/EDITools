@@ -54,7 +54,7 @@ int plotted(QDialog &dialog, unsigned pane, const char *state) {
 }
 }
 
-void group_mask_tests(const QString &directory) {
+void runTest(const QString &directory) {
   const auto path = directory + "/group-mask.gofem";
   const std::vector<RealDataType> types{RealZxx, ImagZxx, RealZxy, ImagZxy, RealZyx, ImagZyx, RealZyy, ImagZyy,
                                       RealTzx, ImagTzx, RealTzy, ImagTzy, PTxx, PTxy, PTyx, PTyy};

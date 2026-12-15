@@ -22,18 +22,37 @@
 #include <fstream>
 #include <sstream>
 #include <cmath>
-#include <Eigen/Dense>
+#include <algorithm>
+#include <cctype>
+#include <locale>
 
 #include <boost/lexical_cast.hpp>
 #include <boost/tokenizer.hpp>
 #include <boost/filesystem.hpp>
 
 namespace {
-using Matrix2cd = Eigen::Matrix<std::complex<double>, 2, 2, Eigen::RowMajor>;
-using Matrix2d = Eigen::Matrix<double, 2, 2, Eigen::RowMajor>;
+const double impedanceFactor = 4. * std::acos(-1.) * 1.e-4; // (mV/km)/nT to SI E/H
+const double missing = std::numeric_limits<double>::quiet_NaN();
 
-// Some writers emit KEY= VALUE. Normalize once for both measurement and
-// spectra headers, then extract their inline options.
+double readValue(std::string token, double empty, const std::string &block)
+{
+    // Some writers use IEEE spellings for unavailable estimates or variances.
+    const auto first = token.find_first_not_of("+-");
+    if(first != std::string::npos && std::isalpha(static_cast<unsigned char>(token[first]))) {
+        std::string word = token.substr(first);
+        std::transform(word.begin(), word.end(), word.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        if(word == "nan" || word == "inf" || word == "infinity") return missing;
+    }
+    std::replace(token.begin(), token.end(), 'D', 'E');
+    std::replace(token.begin(), token.end(), 'd', 'e');
+    std::istringstream input(token);
+    input.imbue(std::locale::classic());
+    double value;
+    if(!(input >> value) || !input.eof()) throw std::runtime_error("Invalid value in " + block);
+    return value == empty ? missing : value;
+}
+
+// Some writers emit KEY= VALUE on spectral headers.
 StringMap inlineOptions(std::string line)
 {
     for(size_t p = 0; (p = line.find('=', p)) != std::string::npos; ++p) {
@@ -55,11 +74,14 @@ EDIFileReader::EDIFileReader(const std::string &edi_file_name):
     m_edi_file_name(edi_file_name), empty_value(1.0E+32)
 {
     read_edi();
-    if(is_data_spectra)
+    if(station_data.freqs.empty()) {
+        if(spectrasect.spectra_data.empty()) throw std::runtime_error("No MT or spectral data in " + m_edi_file_name);
         calculate_data_from_spectra();
-    else
-        calculate_data_from_mtsect();
-
+    }
+    station_data.calculate_apparent_resistivity();
+    station_data.calculate_phase();
+    station_data.calculate_phase_tensor();
+    station_data.set_error_floor(0.);
     fill_stations_location();
 }
 
@@ -71,6 +93,7 @@ void EDIFileReader::read_edi()
         throw std::ios_base::failure("Cannot open file " + m_edi_file_name);
 
     station_data.file_name = m_edi_file_name;
+    station_data.station_name = boost::filesystem::path(m_edi_file_name).stem().string();
 
     std::string clean_content;
 
@@ -103,9 +126,6 @@ void EDIFileReader::read_edi()
         switch (block_id) {
         case EDI_HEAD:
             read_head_block(ss);
-            break;
-        case EDI_INFO:
-            read_info_block(ss);
             break;
         case EDI_DEFINEMEAS:
             read_definemeas_section(ss);
@@ -154,34 +174,11 @@ void EDIFileReader::read_head_block(std::istringstream &ss)
         if(pos_token == std::string::npos)
             continue;
 
-        head_options.insert({line.substr(0, pos_token),
-                             line.substr(pos_token + 1, line.length())});
+        head_options.emplace(trim(line.substr(0, pos_token), " \t"), line.substr(pos_token + 1));
     }
 
     if(head_options.count("EMPTY"))
         empty_value = get_option_value<double>(head_options, "EMPTY");
-    
-    boost::filesystem::path p(m_edi_file_name);
-    station_data.station_name = p.stem().string();
-}
-
-void EDIFileReader::read_info_block(std::istringstream &ss)
-{
-    std::string line;
-
-    while(ss.good())
-    {
-        auto pos = ss.tellg();
-        std::getline (ss, line);
-
-        if(!line.empty() && line[0] == '>')
-        {
-            ss.seekg(pos);
-            break;
-        }
-
-        edi_info += line + "\n";
-    }
 }
 
 void EDIFileReader::read_definemeas_section(std::istringstream &ss)
@@ -198,8 +195,6 @@ void EDIFileReader::read_definemeas_section(std::istringstream &ss)
             if(line.find("HMEAS") != std::string::npos ||
                 line.find("EMEAS") != std::string::npos)
             {
-                definemeas.MEAS.push_back(inlineOptions(line));
-
                 continue;
             }
             else
@@ -214,14 +209,12 @@ void EDIFileReader::read_definemeas_section(std::istringstream &ss)
         if(pos_token == std::string::npos)
             continue;
 
-        definemeas.options.insert({line.substr(0, pos_token),
-                                   line.substr(pos_token + 1, line.length())});
+        definemeas.emplace(trim(line.substr(0, pos_token), " \t"), line.substr(pos_token + 1));
     }
 }
 
 void EDIFileReader::read_spectrasect_section(std::istringstream &ss)
 {
-    is_data_spectra = true;
     unsigned channels = 0;
     for(std::string line; ss.good();) {
         const auto position = ss.tellg();
@@ -248,15 +241,7 @@ void EDIFileReader::read_spectrasect_section(std::istringstream &ss)
                 std::istringstream tokens(dataLine);
                 for(std::string token; tokens >> token;) {
                     if(values == expected) throw std::runtime_error("Spectral matrix contains more than 49 values.");
-                    std::replace(token.begin(), token.end(), 'D', 'E');
-                    std::replace(token.begin(), token.end(), 'd', 'e');
-                    size_t consumed = 0;
-                    double value;
-                    try { value = std::stod(token, &consumed); }
-                    catch(const std::exception &) { throw std::runtime_error("Invalid value in spectral matrix."); }
-                    if(consumed != token.size()) throw std::runtime_error("Invalid value in spectral matrix.");
-                    if(value == empty_value) value = std::numeric_limits<double>::quiet_NaN();
-                    spectra.data[values / channels][values % channels] = value;
+                    spectra.data[values / channels][values % channels] = readValue(token, empty_value, "spectral matrix");
                     ++values;
                 }
             }
@@ -273,7 +258,6 @@ void EDIFileReader::read_spectrasect_section(std::istringstream &ss)
             for(unsigned i = 0; i < channels; ++i) {
                 std::string id;
                 if(!(ss >> id) || id[0] == '>') throw std::runtime_error("Truncated spectral channel list.");
-                spectrasect.channel_ids.push_back(id);
             }
         }
     }
@@ -282,146 +266,81 @@ void EDIFileReader::read_spectrasect_section(std::istringstream &ss)
 
 void EDIFileReader::read_mtsect_section(std::istringstream &ss)
 {
-    is_data_spectra = false;
+    struct Component { dvector real, imag, variance; };
+    std::array<Component, 4> impedance;
+    std::array<Component, 2> tipper;
+    dvector frequencies;
+    std::map<std::string, dvector *> blocks{{"FREQ", &frequencies}};
+    unsigned i = 0;
+    for(const std::string name: {"ZXX", "ZXY", "ZYX", "ZYY"}) {
+        auto &z = impedance[i++];
+        blocks[name + "R"] = &z.real;
+        blocks[name + "I"] = &z.imag;
+        blocks[name + ".VAR"] = &z.variance;
+    }
+    i = 0;
+    for(const std::string name: {"TX", "TY"}) {
+        auto &t = tipper[i++];
+        blocks[name + "R.EXP"] = &t.real;
+        blocks[name + "I.EXP"] = &t.imag;
+        blocks[name + "VAR.EXP"] = &t.variance;
+    }
 
-    mtsect.Zdata.resize(8);
-    mtsect.Zvar.resize(4);
-    mtsect.Tdata.resize(4);
-    mtsect.Tvar.resize(2);
-
-    const std::map<std::string, unsigned> Ztype2column = {{"ZXXR", 0}, {"ZXXI", 1},
-                                                          {"ZXYR", 2}, {"ZXYI", 3},
-                                                          {"ZYXR", 4}, {"ZYXI", 5},
-                                                          {"ZYYR", 6}, {"ZYYI", 7}};
-
-    const std::map<std::string, unsigned> ZEtype2column = {{"ZXX.VAR", 0}, {"ZXY.VAR", 1},
-                                                           {"ZYX.VAR", 2}, {"ZYY.VAR", 3}};
-
-    const std::map<std::string, unsigned> Ttype2column = {{"TXR.EXP", 0}, {"TXI.EXP", 1},
-                                                          {"TYR.EXP", 2}, {"TYI.EXP", 3}};
-
-    const std::map<std::string, unsigned> TEtype2column = {{"TXVAR.EXP", 0}, {"TYVAR.EXP", 1}};
-
-    std::string line;
-    unsigned n_freq = 0;
-
-    while(ss.good())
-    {
-        std::getline (ss, line);
-
-        // std::cout << line << std::endl;
-        // if(line.find(">END") != std::string::npos)
-        //     break;
-
-        if(!line.empty() && line[0] == '>')
-        {
-            if(line.find("FREQ") != std::string::npos &&
-                line.find("NFREQ") == std::string::npos)
-            //      if(line.find("FREQ") != std::string::npos)
-            {
-                auto pos_token = line.find_first_of("//");
-                if(pos_token != std::string::npos)
-                {
-                    const std::string str = trim(line.substr(pos_token + 2, line.length()), " ");
-                    n_freq = boost::lexical_cast<unsigned>(str);
-                    for(unsigned i = 0; i < n_freq; ++i)
-                    {
-                        double val;
-                        ss >> val;
-                        mtsect.frequencies.push_back(val);
-                    }
-                }
-
-                continue;
-            }
-
-            bool found = false;
-            for(auto &p: Ztype2column)
-            {
-                if(line.find(p.first) != std::string::npos)
-                {
-                    for(unsigned i = 0; i < n_freq; ++i)
-                    {
-                        double val;
-                        ss >> val;
-
-                        val = (val == empty_value) ? std::numeric_limits<double>::quiet_NaN() : val;
-
-                        mtsect.Zdata[p.second].push_back(val);
-                    }
-
-                    found = true;
-                    break;
-                }
-            }
-
-            if(found)
-                continue;
-
-            for(auto &p: ZEtype2column)
-            {
-                if(line.find(p.first) != std::string::npos)
-                {
-                    for(unsigned i = 0; i < n_freq; ++i)
-                    {
-                        double val;
-                        ss >> val;
-
-                        val = (val == empty_value) ? std::numeric_limits<double>::quiet_NaN() : val;
-
-                        mtsect.Zvar[p.second].push_back(val);
-                    }
-
-                    found = true;
-                    break;
-                }
-            }
-
-            if(found)
-                continue;
-
-            for(auto &p: Ttype2column)
-            {
-                if(line.find(p.first) != std::string::npos)
-                {
-                    for(unsigned i = 0; i < n_freq; ++i)
-                    {
-                        double val;
-                        ss >> val;
-
-                        val = (val == empty_value) ? std::numeric_limits<double>::quiet_NaN() : val;
-
-                        mtsect.Tdata[p.second].push_back(val);
-                    }
-
-                    found = true;
-                    break;
-                }
-            }
-
-            if(found)
-                continue;
-
-            for(auto &p: TEtype2column)
-            {
-                if(line.find(p.first) != std::string::npos)
-                {
-                    for(unsigned i = 0; i < n_freq; ++i)
-                    {
-                        double val;
-                        ss >> val;
-
-                        val = (val == empty_value) ? std::numeric_limits<double>::quiet_NaN() : val;
-
-                        mtsect.Tvar[p.second].push_back(val);
-                    }
-
-                    found = true;
-                    break;
-                }
-            }
+    // Read up to each block boundary, never past a truncated array into the
+    // next header. An omitted component is distinct from a measured zero.
+    for(std::string line; std::getline(ss, line);) {
+        if(line.empty() || line[0] != '>') continue;
+        const auto key = line.substr(1, line.find_first_of(" \t/") - 1);
+        if(key == "END") break;
+        const auto block = blocks.find(key);
+        if(block == blocks.end()) continue;
+        auto &values = *block->second;
+        if(!values.empty()) throw std::runtime_error("Duplicate MT block " + key);
+        while(ss.good()) {
+            const auto position = ss.tellg();
+            std::string row;
+            if(!std::getline(ss, row)) break;
+            if(!row.empty() && row[0] == '>') { ss.seekg(position); break; }
+            std::istringstream tokens(row);
+            for(std::string token; tokens >> token;) values.push_back(readValue(token, empty_value, key));
+        }
+        if(values.empty()) throw std::runtime_error("Empty MT block " + key);
+        if(key == "FREQ") {
+            const auto options = inlineOptions(line);
+            if(options.count("NFREQ") && get_option_value<unsigned>(options, "NFREQ") != values.size())
+                throw std::runtime_error("NFREQ does not match the frequency count.");
+        }
+        const auto count = line.find("//");
+        if(count != std::string::npos) {
+            std::istringstream declared(line.substr(count + 2));
+            unsigned n;
+            if(!(declared >> n) || n != values.size()) throw std::runtime_error("Incorrect value count in " + key);
         }
     }
+    if(frequencies.empty()) throw std::runtime_error("Missing FREQ block in " + m_edi_file_name);
+    for(double f: frequencies)
+        if(!std::isfinite(f) || f <= 0.) throw std::runtime_error("MT frequencies must be finite and positive.");
+    for(const auto &block: blocks)
+        if(!block.second->empty() && block.second->size() != frequencies.size())
+            throw std::runtime_error("MT block " + block.first + " does not match FREQ.");
+
+    station_data.set_size(frequencies.size(), true);
+    station_data.freqs = std::move(frequencies);
+    bool hasData = false;
+    auto assign = [&](const Component &in, cvector &values, dvector &errors, double factor) {
+        if(in.real.empty() && in.imag.empty()) return;
+        hasData = true;
+        for(size_t f = 0; f < values.size(); ++f) {
+            if(!in.real.empty()) values[f].real(in.real[f] * factor);
+            if(!in.imag.empty()) values[f].imag(in.imag[f] * factor);
+            errors[f] = in.variance.empty() ? missing : std::sqrt(in.variance[f]) * factor;
+        }
+    };
+    for(unsigned c = 0; c < impedance.size(); ++c)
+        assign(impedance[c], station_data.Z[c], station_data.Z_err[c], impedanceFactor);
+    for(unsigned c = 0; c < tipper.size(); ++c)
+        assign(tipper[c], station_data.T[c], station_data.T_err[c], 1.);
+    if(!hasData) throw std::runtime_error("No impedance or tipper blocks in " + m_edi_file_name);
 }
 
 std::string EDIFileReader::trim(const std::string& str, const std::string& whitespace) const
@@ -430,19 +349,11 @@ std::string EDIFileReader::trim(const std::string& str, const std::string& white
     if (strBegin == std::string::npos)
         return ""; // no content
 
-    const auto strEnd = str.find_last_not_of(whitespace);
-    const auto strRange = strEnd - strBegin + 1;
-
-    if(strBegin+strRange > str.length())
-        throw std::runtime_error("trim: out of range");
-
-    return str.substr(strBegin, strRange);
+    return str.substr(strBegin, str.find_last_not_of(whitespace) - strBegin + 1);
 }
 
 void EDIFileReader::calculate_data_from_spectra()
 {
-    // Convert EDI field impedance (mV/km)/nT to SI E/H; tippers are dimensionless.
-    const double factor = 4. * std::acos(-1.) * 1.e-4;
     station_data.set_size(spectrasect.spectra_data.size(), true);
     for(unsigned f = 0; f < spectrasect.spectra_data.size(); ++f) {
         const auto &spectra = spectrasect.spectra_data[f];
@@ -451,82 +362,12 @@ void EDIFileReader::calculate_data_from_spectra()
         const auto transfer = MTSpectra::estimate(spectra.data, get_option_value<double>(spectra.options, "AVGT"));
         station_data.freqs[f] = frequency;
         for(unsigned c = 0; c < 4; ++c) {
-            station_data.Z[c][f] = factor * transfer.impedance[c];
-            station_data.Z_err[c][f] = factor * transfer.impedanceError[c];
+            station_data.Z[c][f] = impedanceFactor * transfer.impedance[c];
+            station_data.Z_err[c][f] = impedanceFactor * transfer.impedanceError[c];
         }
         for(unsigned c = 0; c < 2; ++c) {
             station_data.T[c][f] = transfer.tipper[c];
             station_data.T_err[c][f] = transfer.tipperError[c];
-        }
-    }
-    station_data.Z_err_floor = station_data.Z_err;
-    station_data.T_err_floor = station_data.T_err;
-    station_data.calculate_apparent_resistivity();
-    station_data.calculate_phase();
-    station_data.calculate_phase_tensor();
-    station_data.propagate_rho_phase_error();
-    station_data.propagate_phase_tensor_error();
-}
-
-void EDIFileReader::calculate_data_from_mtsect()
-{
-    // factor to convert impedances from field units to S.I.
-    // This is mu0 (to convert from B in nT to H in gamma)
-    // divided by 10^-3 (to convert from mV/km to V/m)
-    const double factor = 4.*M_PI*1.e-4;
-    const double mu0 = 4.*M_PI*1e-7;
-
-    Matrix2cd Z;
-    Matrix2d PT;
-
-    station_data.set_size(mtsect.frequencies.size());
-    station_data.file_name = m_edi_file_name;
-
-    station_data.freqs = mtsect.frequencies;
-
-    for(unsigned fidx = 0; fidx < mtsect.frequencies.size(); ++fidx)
-    {
-        if(mtsect.Zdata[0].size() == mtsect.frequencies.size())
-        {
-            Z(0, 0) = std::complex<double>(mtsect.Zdata[0][fidx], mtsect.Zdata[1][fidx])*factor;
-            Z(0, 1) = std::complex<double>(mtsect.Zdata[2][fidx], mtsect.Zdata[3][fidx])*factor;
-            Z(1, 0) = std::complex<double>(mtsect.Zdata[4][fidx], mtsect.Zdata[5][fidx])*factor;
-            Z(1, 1) = std::complex<double>(mtsect.Zdata[6][fidx], mtsect.Zdata[7][fidx])*factor;
-
-            Matrix2d X, Y;
-
-            X(0,0) = Z(0,0).real(); X(0,1) = Z(0,1).real();
-            X(1,0) = Z(1,0).real(); X(1,1) = Z(1,1).real();
-
-            Y(0,0) = Z(0,0).imag(); Y(0,1) = Z(0,1).imag();
-            Y(1,0) = Z(1,0).imag(); Y(1,1) = Z(1,1).imag();
-
-            PT = X.inverse() * Y;
-
-            for(unsigned i = 0; i < 2; ++i)
-            {
-                for(unsigned j = 0; j < 2; ++j)
-                {
-                    station_data.Z[i*2+j][fidx] = Z(i, j);
-                    station_data.PT[i*2+j][fidx] = PT(i, j);
-                    station_data.Rho[i*2+j][fidx] = 1. / (mu0 * 2. * M_PI * station_data.freqs[fidx]) * pow(std::abs(Z(i, j)), 2.);
-                    station_data.Phs[i*2+j][fidx] = 180. / M_PI * atan2(Z(i, j).imag(), Z(i, j).real());
-
-                    station_data.Z_err[i*2+j][fidx] = sqrt(mtsect.Zvar[i*2+j][fidx])*factor;
-                    station_data.PT_err[i*2+j][fidx] = 0.;
-                    station_data.Rho_err[i*2+j][fidx] = 0;
-                    station_data.Phs_err[i*2+j][fidx] = 0;
-                }
-            }
-        }
-
-        if(mtsect.Tdata[0].size() == mtsect.frequencies.size())
-        {
-            for(unsigned i = 0; i < 2; ++i)
-            {
-                station_data.T[i][fidx] = std::complex<double>(mtsect.Tdata[i*2][fidx], mtsect.Tdata[i*2+1][fidx]);
-                station_data.T_err[i][fidx] = sqrt(mtsect.Tvar[i][fidx]);
-            }
         }
     }
 }
@@ -535,56 +376,28 @@ void EDIFileReader::fill_stations_location()
 {
     auto lat_str = get_option_value<std::string>(head_options, "LAT");
     if(lat_str.empty())
-        lat_str = get_option_value<std::string>(definemeas.options, "REFLAT");
+        lat_str = get_option_value<std::string>(definemeas, "REFLAT");
 
     auto long_str = get_option_value<std::string>(head_options, "LONG");
     if(long_str.empty())
         long_str = get_option_value<std::string>(head_options, "LON");
     if(long_str.empty())
-        long_str = get_option_value<std::string>(definemeas.options, "REFLONG");
+        long_str = get_option_value<std::string>(definemeas, "REFLONG");
 
-    std::vector<double> lat_dms, long_dms;
-
-    boost::char_separator<char> sep(":");
-    {
-        boost::tokenizer<boost::char_separator<char>> tokens(lat_str, sep);
-        for(auto &token: tokens)
-            lat_dms.push_back(boost::lexical_cast<double>(trim(token, " \t\r\n")));
-
-        if(lat_dms.size() != 3)
-        {
-            station_data.location[0] = boost::lexical_cast<double>(trim(lat_str, " \t\r\n"));
-        }
-        else
-        {
-            const double multiplier = (lat_dms[0] < 0 ? -1 : 1);
-            station_data.location[0] = multiplier * (fabs(lat_dms[0]) + (lat_dms[1] / 60) + (lat_dms[2] / 3600));
-        }
-    }
-
-    {
-        boost::tokenizer<boost::char_separator<char>> tokens(long_str, sep);
-        for(auto &token: tokens)
-            long_dms.push_back(boost::lexical_cast<double>(trim(token, " \t\r\n")));
-
-        //if(long_dms.size() != 3)
-        //    throw std::ios_base::failure("Wrong coordinate format.");
-
-        if(long_dms.size() != 3)
-        {
-            station_data.location[1] = boost::lexical_cast<double>(trim(long_str, " \t\r\n"));
-        }
-        else
-        {
-            const double multiplier = (long_dms[0] < 0 ? -1 : 1);
-            station_data.location[1] = multiplier * (fabs(long_dms[0]) + (long_dms[1] / 60) + (long_dms[2] / 3600));
-        }
-
-    }
-
-    station_data.location[2] = get_option_value<double>(head_options, "ELEV");
-    if(station_data.location[2] == 0.)
-        station_data.location[2] = get_option_value<double>(definemeas.options, "REFELEV");
+    auto coordinate = [this](const std::string &text) {
+        boost::char_separator<char> sep(":");
+        boost::tokenizer<boost::char_separator<char>> tokens(text, sep);
+        std::vector<double> parts;
+        for(const auto &token: tokens)
+            parts.push_back(boost::lexical_cast<double>(trim(token, " \t")));
+        if(parts.size() == 1) return parts.front();
+        if(parts.size() != 3) throw std::runtime_error("Invalid EDI coordinate.");
+        return std::copysign(std::abs(parts[0]) + parts[1] / 60. + parts[2] / 3600., parts[0]);
+    };
+    station_data.location[0] = coordinate(lat_str);
+    station_data.location[1] = coordinate(long_str);
+    station_data.location[2] = head_options.count("ELEV") ? get_option_value<double>(head_options, "ELEV")
+                                                         : get_option_value<double>(definemeas, "REFELEV");
 }
 
 template<typename T>

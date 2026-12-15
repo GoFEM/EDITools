@@ -13,7 +13,7 @@ QByteArray fingerprint(const MTSurveyData &survey) {
       archive << name << survey.get_station_data(name);
   }
   const auto text = bytes.str();
-  return QCryptographicHash::hash(QByteArray(text.data(), int(text.size())), QCryptographicHash::Sha256);
+  return QCryptographicHash::hash(QByteArrayView(text.data(), qsizetype(text.size())), QCryptographicHash::Sha256);
 }
 } // namespace
 struct SurveyHistory::State {

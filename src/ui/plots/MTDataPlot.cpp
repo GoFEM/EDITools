@@ -21,9 +21,16 @@
 #include <QCheckBox>
 #include <QSignalBlocker>
 #include <QStyleOptionButton>
+#include <algorithm>
 #include <functional>
 
 namespace {
+bool suppressPhase(const std::vector<dvector> &rho, unsigned component, unsigned sample)
+{
+  // Phase-only responses have no companion resistivity and remain visible.
+  return !rho.empty() && std::isfinite(rho[component][sample]) && rho[component][sample] <= 1e-9;
+}
+
 // Native checkboxes handle mouse, keyboard and accessibility on screen. The
 // legend item draws the same controls when QCustomPlot exports without widgets.
 class ComponentLegendItem : public QCPPlottableLegendItem
@@ -344,9 +351,6 @@ void MTDataPlot::dataSelected(bool selected)
     return;
 
   m_plot->replot();
-
-//  QCPDataSelection selection = graph->selection();
-//  std::cout << graph->name().toStdString() << "\t" << selection.dataPointCount() << std::endl;
 }
 
 void MTDataPlot::plotContextRequest(QPoint pos)
@@ -373,67 +377,52 @@ std::vector<RealDataType> MTDataPlot::get_graph_data_types(const QCPGraph *graph
   return {itype->second};
 }
 
-void MTDataPlot::set_graph_data(const std::vector<std::vector<bool> > &mask,
-                                const std::vector<std::vector<double> > &data,
-                                const std::vector<std::vector<double> > &data_err,
-                                const std::vector<double> &frequencies)
+void MTDataPlot::set_graph_data(const std::vector<std::vector<bool>> &mask,
+                                const std::vector<dvector> &data,
+                                const std::vector<dvector> &data_err,
+                                const dvector &frequencies,
+                                const std::vector<dvector> &phaseResistivity)
 {
-  // Active data
-  {
-    for(unsigned i = 0; i < data.size(); ++i)
-    {
-      QVector<double> x, y, yerr;
-      for (unsigned j = 0; j < frequencies.size(); ++j)
-      {
-        if(!mask[i][j])
-          continue;
-
-        x.push_back(1.0 / frequencies[j]);
-        y.push_back(data[i][j]);
-        yerr.push_back(data_err[i][j]);
-      }
-
-      m_plot->graph(i)->setData(x, y);
-      m_errorBars[i]->setData(yerr);
+  // QCPGraph sorts by period, but QCPErrorBars follows insertion order.
+  // Sort once for every component and keep the values and errors together.
+  std::vector<unsigned> order;
+  for(unsigned j = 0; j < frequencies.size(); ++j)
+    if(std::isfinite(frequencies[j]) && frequencies[j] > 0. && std::isfinite(1. / frequencies[j]))
+      order.push_back(j);
+  std::sort(order.begin(), order.end(), [&](unsigned a, unsigned b) {
+    return frequencies[a] > frequencies[b];
+  });
+  for(unsigned i = 0; i < data.size(); ++i) {
+    QVector<double> x[2], y[2], errors[2];
+    for(unsigned j : order) {
+      if(suppressPhase(phaseResistivity, i, j)) continue;
+      const int masked = !mask[i][j];
+      x[masked].push_back(1. / frequencies[j]);
+      y[masked].push_back(data[i][j]);
+      errors[masked].push_back(data_err[i][j]);
     }
-  }
-
-  // Masked data
-  {
-    for(unsigned i = 0; i < data.size(); ++i)
-    {
-      QVector<double> x, y, yerr;
-      for (unsigned j = 0; j < frequencies.size(); ++j)
-      {
-        if(mask[i][j])
-          continue;
-
-        x.push_back(1.0 / frequencies[j]);
-        y.push_back(data[i][j]);
-        yerr.push_back(data_err[i][j]);
-      }
-
-      m_plot->graph(i + data.size())->setData(x, y);
-      m_errorBars[i + data.size()]->setData(yerr);
+    for(unsigned masked : {0u, 1u}) {
+      const auto index = i + masked * data.size();
+      m_plot->graph(index)->setData(x[masked], y[masked], true);
+      m_errorBars[index]->setData(errors[masked]);
     }
   }
 }
 
-void MTDataPlot::set_graph_responses(const std::vector<std::vector<double> > &data,
-                                     const std::vector<double> &frequencies)
+void MTDataPlot::set_graph_responses(const std::vector<dvector> &data,
+                                     const dvector &frequencies,
+                                     const std::vector<dvector> &phaseResistivity)
 {
-  for(unsigned i = 0; i < data.size(); ++i)
-  {
+  for(unsigned i = 0; i < data.size(); ++i) {
     QVector<double> x, y;
     bool has_values = false;
-    for (unsigned j = 0; j < frequencies.size(); ++j)
-    {
-      x.push_back(1.0 / frequencies[j]);
-      const bool valid = std::isfinite(data[i][j]);
+    for(unsigned j = 0; j < frequencies.size(); ++j) {
+      if(!std::isfinite(frequencies[j]) || frequencies[j] <= 0. || !std::isfinite(1. / frequencies[j])) continue;
+      x.push_back(1. / frequencies[j]);
+      const bool valid = std::isfinite(data[i][j]) && !suppressPhase(phaseResistivity, i, j);
       y.push_back(valid ? data[i][j] : std::numeric_limits<double>::quiet_NaN());
       has_values |= valid;
     }
-
     if(!has_values) { x.clear(); y.clear(); }
     m_plot->graph(i + data.size()*2)->setData(x, y);
   }

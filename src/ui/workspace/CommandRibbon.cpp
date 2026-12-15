@@ -239,7 +239,6 @@ void CommandRibbon::setContext(const QString &key, const std::vector<Page> &page
   bool exists = false;
   for(const auto &record: records) if(record.context == key) exists = true;
   if(!exists) for(const auto &page: pages) appendPage(page, key);
-  activeContext = key;
   int first = -1;
   for(unsigned i = 0; i < records.size(); ++i) {
     const bool visible = records[i].context.isEmpty() || records[i].context == key;
