@@ -27,6 +27,7 @@ int main(int argc, char *argv[])
   QApplication a(argc, argv);
 
   QCoreApplication::setApplicationName("EDITools");
+  QCoreApplication::setApplicationVersion(QStringLiteral(EDITOOLS_VERSION));
 
   // Portable distributions keep projection data and CA certificates beside
   // the executable (Windows) or one directory above it (Linux).

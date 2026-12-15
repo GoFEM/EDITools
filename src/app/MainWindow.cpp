@@ -32,6 +32,7 @@
 
 #include <QMessageBox>
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QSettings>
 #include <QFileInfo>
 #include <QDir>
@@ -1066,10 +1067,10 @@ void MainWindow::on_responsesList_currentRowChanged(int /*currentRow*/)
 void MainWindow::on_actionAbout_EDI_Tools_triggered()
 {
     QMessageBox::about(
-        nullptr,
-        "About",
-        "<h3>Program Name: EDI Tools v1.0</h3>"
+        this,
+        tr("About EDITools"),
+        QStringLiteral("<h3>EDITools v%1</h3>"
         "<p><b>Creator:</b> Alexander Grayver</p>"
-        "<p><b>License:</b> GNU GPL 3.0</p>"
-        );
+        "<p><b>License:</b> GNU GPL 3.0</p>")
+            .arg(QCoreApplication::applicationVersion().toHtmlEscaped()));
 }

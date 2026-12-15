@@ -168,6 +168,7 @@ set_target_properties(editools_ui PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON)
 target_link_libraries(editools_ui PUBLIC editools_data editools_qcustomplot Qt6::Network)
 
 add_executable(main app/main.cpp)
+target_compile_definitions(main PRIVATE EDITOOLS_VERSION="${PROJECT_VERSION}")
 if(WIN32)
   set_target_properties(main PROPERTIES WIN32_EXECUTABLE ON)
 endif()

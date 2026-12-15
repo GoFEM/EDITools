@@ -22,6 +22,10 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 ## Portable packages
 
+**Upgrading from v1.0** — EDITools v1.1 opens older projects and saves them
+in format 11. Keep a copy of the original `.mtd` file if you still use v1.0.
+That release cannot open files saved by v1.1.
+
 Extract the entire package before starting `EDITools` on Linux or `EDITools.exe`
 on Windows. No compiler, Python or separate Qt installation is needed. Linux
 requires an x86-64 desktop with glibc 2.34 or newer and an X11 server (XWayland or WSLg works).
@@ -66,7 +70,7 @@ See the [development guide](docs/development.md) for the repository layout, view
 lifecycle, shared map and ribbon ownership, saved-state conventions, and checks.
 
 For pinned environments, checksums and distribution instructions, see
-[Rebuilding v1.0](docs/development.md#rebuilding-v10) and
+[Rebuilding v1.1](docs/development.md#rebuilding-v11) and
 [Building portable packages](docs/development.md#building-portable-packages).
 
 ## Contributing
