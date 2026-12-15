@@ -2,6 +2,7 @@
 #define EDITOOLS_EXPORT_PREVIEW_H
 #include "core/SurveyExport.h"
 #include <QWidget>
+#include <functional>
 class QLabel;
 class QCheckBox;
 class QListWidget;
@@ -22,7 +23,11 @@ private:
   QCheckBox *compatibleNames;
   QTableWidget *stations, *periods, *components;
 };
-// Returns the chosen observation path, or empty on cancellation. Stages all companions before committing.
+// Writes a complete set, asking once before replacing existing outputs.
+// Returns false on cancellation. Throws on failure after attempting rollback.
+bool writeSurveyExport(const QString &path, const NativeMT::Export &result, SurveyExport::Format format,
+                       const std::function<bool(const QStringList &)> &confirmReplace);
+// Returns the chosen observation path, or empty on cancellation.
 QString saveSurveyExport(QWidget *parent, const NativeMT::Export &result, SurveyExport::Format format,
                          const QString &directory);
 #endif

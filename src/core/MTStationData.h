@@ -14,6 +14,7 @@
 #include <boost/serialization/complex.hpp>
 #include <boost/serialization/string.hpp>
 #include <boost/serialization/vector.hpp>
+#include <boost/serialization/version.hpp>
 
 #include "core/Datum.h"
 
@@ -28,6 +29,8 @@ class MTStationData
 {
   friend class boost::serialization::access;
   friend class EDIFileReader;
+  friend class SurveyHistory;
+  friend class MTSurveyData;
   friend struct NativeMTStationAccess;
   friend struct PeriodResamplingAccess;
   friend struct EDIPeriodMergeAccess;
@@ -42,10 +45,11 @@ private:
                                 std::numeric_limits<double>::quiet_NaN()}};
 
   std::vector<cvector> Z;
-  std::vector<dvector> Z_err, Z_err_floor;
+  // The original error fields hold the real part. Masks still apply to the pair.
+  std::vector<dvector> Z_err, Z_err_floor, Z_imag_err, Z_imag_err_floor;
 
   std::vector<cvector> T;
-  std::vector<dvector> T_err, T_err_floor;
+  std::vector<dvector> T_err, T_err_floor, T_imag_err, T_imag_err_floor;
 
   std::vector<dvector> Rho, Phs, PT;
   std::vector<dvector> Rho_err, Phs_err, PT_err;
@@ -110,9 +114,6 @@ public:
   void calculate_phase_tensor();
 
   void set_error_floor(double val);
-  // Refresh derived errors from the current effective impedance errors.
-  // Does not change impedance/tipper errors or assign an error floor.
-  void propagate_rho_phase_error();
 
   // Sensor sign correction in the stored x/y basis, at every period (including
   // masked samples). Errors, error floors, masks and apparent resistivity stay
@@ -133,16 +134,17 @@ public:
 
   std::set<RealDataType> active_types() const;
 
-  // Calculates RMS with other stations
-  double rms(const MTStationData &other) const;
-
 private:
   template<class U>
   std::vector<U> decimate_vector(const std::vector<U> &vec);
 
 
+  // Export distinguishes masked entries from non-finite sample values.
+  bool scalar_sample(RealDataType type, unsigned index, double &value, double &error) const;
   std::vector<bool> &mask_for(RealDataType type);
+  void load_shared_errors();
   void apply_error_floor();
+  void propagate_rho_phase_error();
   void propagate_phase_tensor_error();
 
   template<class Archive>
@@ -169,8 +171,14 @@ private:
       ar & PT_mask;
       ar & is_active;
       ar & error_floor;
+      if(version >= 1)
+        ar & Z_imag_err & Z_imag_err_floor & T_imag_err & T_imag_err_floor;
+      else if(Archive::is_loading::value)
+        load_shared_errors();
   }
 };
+
+BOOST_CLASS_VERSION(MTStationData, 1)
 
 template<class U>
 std::vector<U> MTStationData::decimate_vector(const std::vector<U> &vec)

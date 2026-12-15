@@ -31,6 +31,7 @@ struct Contents {
   QJsonObject workspace;
 };
 
+QByteArray plotState(PlotOptions plots);
 Contents load(const QString &path);
 void save(const QString &path, const std::shared_ptr<MTSurveyData> &survey,
           const std::map<std::string, MTSurveyData> &responses, PlotOptions plots, const QJsonObject &workspace);

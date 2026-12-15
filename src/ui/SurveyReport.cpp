@@ -233,7 +233,7 @@ bool write_pdf(const QString &path, const MTSurveyData &survey, const MTSurveyDa
     for(unsigned c = 0; c < 3; ++c) for(unsigned state = 0; state < 4; ++state) totals[c][state] += info.counts[c][state];
   }
   FitStatistics::Result fit;
-  if(response) fit = FitStatistics::compare(survey, *response, FitStatistics::ErrorSource::Observed);
+  if(response) fit = FitStatistics::compare(survey, *response);
   LocationMap map(survey, options.mapLayers, options.topography);
   QSaveFile file(path);
   if(!file.open(QIODevice::WriteOnly)) throw std::runtime_error(file.errorString().toStdString());
@@ -271,7 +271,7 @@ bool write_pdf(const QString &path, const MTSurveyData &survey, const MTSurveyDa
     int noteY = 450;
     if(response) {
       painter.setFont(font(16));
-      text(painter, QRectF(0, noteY, left, 55), tr("Response: %1\nnRMS: %2 · %3 matched scalars (observed errors)")
+      text(painter, QRectF(0, noteY, left, 55), tr("Response: %1\nnRMS: %2 · %3 matched scalars (response errors)")
            .arg(painter.fontMetrics().elidedText(responseName, Qt::ElideMiddle, left - 100))
            .arg(fit.total.count ? number(fit.total.rms()) : tr("N/A")).arg(fit.total.count), 16);
       text(painter, QRectF(0, noteY + 48, left, 24), tr("Fit uses all enabled components, independent of plot visibility."), 13);
@@ -412,7 +412,7 @@ bool write_pdf(const QString &path, const MTSurveyData &survey, const MTSurveyDa
       text(painter, QRectF(sideX, 706, sideW, 34), tr("Full / partial / masked / missing periods\nEach row sums to this station's stored periods."), 11);
       if(response) {
         const auto match = fit.stations.find(name);
-        text(painter, QRectF(sideX, 757, sideW, 62), prediction ? tr("Response overlay\nnRMS: %1 · N: %2")
+        text(painter, QRectF(sideX, 757, sideW, 62), prediction ? tr("Response errors\nnRMS: %1 · N: %2")
              .arg(match != fit.stations.end() && match->second.count ? number(match->second.rms()) : tr("N/A"))
              .arg(match != fit.stations.end() ? match->second.count : 0) : tr("No response for this station"), 16);
       }

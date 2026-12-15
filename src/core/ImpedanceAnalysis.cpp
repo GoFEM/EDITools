@@ -39,63 +39,76 @@ Sample sample(const MTStationData &station, Quantity quantity, unsigned f, doubl
   sample.period = 1. / frequency;
   const std::array<RealDataType, 4> re{{RealZxx, RealZxy, RealZyx, RealZyy}}, im{{ImagZxx, ImagZxy, ImagZyx, ImagZyy}};
   const std::array<RealDataType, 4> rho{{RhoZxx, RhoZxy, RhoZyx, RhoZyy}}, phase{{PhsZxx, PhsZxy, PhsZyx, PhsZyy}};
-  std::array<Complex, 4> z; std::array<double, 4> errors; std::array<bool, 4> valid;
+  std::array<Complex, 4> z;
+  std::array<double, 4> sx{}, sy{};
+  std::array<bool, 4> valid;
   for(unsigned c = 0; c < 4; ++c) {
-    double r = NAN, i = NAN, e = NAN, ei = NAN;
-    valid[c] = station.scalar_value(re[c], f, r, e) && station.scalar_value(im[c], f, i, ei);
-    z[c] = {r, i}; errors[c] = e;
+    double r = NAN, i = NAN;
+    valid[c] = station.scalar_value(re[c], f, r, sx[c]) && station.scalar_value(im[c], f, i, sy[c]);
+    z[c] = {r, i};
   }
   const unsigned component = unsigned(quantity);
   const double angle = std::remainder(clockwiseDegrees, 180.) * pi / 180.;
-  if(component < 4 && angle != 0.) {
+  const double sign = quantity == Quantity::YX ? -1. : 1.;
+  if(component < 4 && angle == 0.) {
+    // Explicit scalar curves may supply their own errors.
+    if(!valid[component]) return sample;
+    sample.impedance = sign * z[component];
+    sample.error = sx[component];
+    sample.imagError = sy[component];
+    double value;
+    station.scalar_value(rho[component], f, value, sample.rhoError);
+    station.scalar_value(phase[component], f, value, sample.phaseError);
+    return sample;
+  }
+  std::array<Complex, 4> derivative{};
+  if(component < 4) {
     double c = std::cos(angle), s = std::sin(angle);
     if(std::abs(c) < 1e-14) c = 0.;
     if(std::abs(s) < 1e-14) s = 0.;
     const double rotation[2][2]{{c, s}, {-s, c}};
-    Complex value{}; double variance = 0.;
+    Complex value{};
     for(unsigned k = 0; k < 4; ++k) {
       const double weight = rotation[component / 2][k / 2] * rotation[component % 2][k % 2];
       if(weight == 0.) continue;
       if(!valid[k]) return sample;
-      value += weight * z[k];
-      variance += std::isfinite(errors[k]) && errors[k] >= 0. ? weight * weight * errors[k] * errors[k] : NAN;
+      derivative[k] = sign * weight;
+      value += derivative[k] * z[k];
     }
-    sample.impedance = (quantity == Quantity::YX ? -1. : 1.) * value;
-    sample.error = std::sqrt(variance);
-    if(sample.usable()) {
-      const double relative = sample.error / std::abs(sample.impedance);
-      sample.rhoError = 2. * sample.resistivity() * relative;
-      sample.phaseError = relative * 180. / pi;
-    }
-  } else if(component < 4) {
-    if(valid[component]) { sample.impedance = (quantity == Quantity::YX ? -1. : 1.) * z[component]; sample.error = errors[component];
-      double value;
-      station.scalar_value(rho[component], f, value, sample.rhoError);
-      station.scalar_value(phase[component], f, value, sample.phaseError); }
-  } else {
-    const bool all = std::all_of(valid.begin(), valid.end(), [](bool v) { return v; });
-    std::array<Complex, 4> derivative{};
-    if(quantity == Quantity::Berdichevsky && valid[1] && valid[2]) {
-      sample.impedance = (z[1] - z[2]) * .5; derivative[1] = .5; derivative[2] = -.5;
-    } else if(all && quantity == Quantity::SSQ) {
+    sample.impedance = value;
+  } else if(quantity == Quantity::Berdichevsky && valid[1] && valid[2]) {
+    sample.impedance = (z[1] - z[2]) * .5;
+    derivative[1] = .5; derivative[2] = -.5;
+  } else if(std::all_of(valid.begin(), valid.end(), [](bool v) { return v; })) {
+    if(quantity == Quantity::SSQ) {
       sample.impedance = root((z[0]*z[0] + z[1]*z[1] + z[2]*z[2] + z[3]*z[3]) * .5);
-      if(sample.usable()) for(unsigned c = 0; c < 4; ++c) derivative[c] = z[c] / (2. * sample.impedance);
-    } else if(all && quantity == Quantity::Determinant) {
+      derivative = z;
+    } else if(quantity == Quantity::Determinant) {
       sample.impedance = root(z[0]*z[3] - z[1]*z[2]);
-      if(sample.usable()) derivative = {{z[3], -z[2], -z[1], z[0]}};
-      if(sample.usable()) for(auto &d: derivative) d /= 2. * sample.impedance;
+      derivative = {{z[3], -z[2], -z[1], z[0]}};
     }
-    if(sample.usable()) {
-      double variance = 0.;
-      for(unsigned c = 0; c < 4; ++c) if(std::abs(derivative[c]) > 0.) {
-        if(!std::isfinite(errors[c]) || errors[c] < 0.) { variance = NAN; break; }
-        variance += std::norm(derivative[c]) * errors[c] * errors[c];
-      }
-      sample.error = std::sqrt(variance);
-      const double relative=sample.error/std::abs(sample.impedance);
-      sample.rhoError=2.*sample.resistivity()*relative; sample.phaseError=relative*180./pi;
-    }
+    if(sample.usable()) for(auto &d: derivative) d /= 2. * sample.impedance;
   }
+  if(!sample.usable()) return sample;
+  // For a complex derivative d, perturbations of x and y contribute d and i*d.
+  // Propagate directly to log amplitude and phase via d/Z. This retains the
+  // coupling of the transformed real and imaginary parts for nonlinear invariants.
+  double realError = 0., imagError = 0., logError = 0., angleError = 0.;
+  for(unsigned k = 0; k < 4; ++k) {
+    const auto d = derivative[k];
+    if(d == Complex{}) continue;
+    if(!std::isfinite(sx[k]) || sx[k] < 0. || !std::isfinite(sy[k]) || sy[k] < 0.) return sample;
+    auto accumulate = [&](Complex weight, double &real, double &imag) {
+      real = std::hypot(real, std::hypot(weight.real() * sx[k], weight.imag() * sy[k]));
+      imag = std::hypot(imag, std::hypot(weight.imag() * sx[k], weight.real() * sy[k]));
+    };
+    accumulate(d, realError, imagError);
+    accumulate(d / sample.impedance, logError, angleError);
+  }
+  sample.error = realError;
+  sample.imagError = imagError;
+  sample.rhoError = 2. * sample.resistivity() * logError;
+  sample.phaseError = angleError * 180. / pi;
   return sample;
 }
 std::vector<Sample> curve(const MTStationData &station, Quantity quantity) {

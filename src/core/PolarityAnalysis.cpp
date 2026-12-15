@@ -18,8 +18,8 @@ Curve samples(const MTStationData &station, unsigned component) {
     if(!std::isfinite(f) || f <= 0.) continue;
     double x, y, ex, ey, value, error;
     if(station.scalar_value(real[component], i, x, ex) && station.scalar_value(imag[component], i, y, ey)) {
-      error = std::max(ex, ey);
-      if(!std::isfinite(error) || error <= 0. || std::hypot(x, y) < 3. * error) continue;
+      if(!std::isfinite(ex) || ex <= 0. || !std::isfinite(ey) || ey <= 0. ||
+         std::hypot(x, y) < 3. * std::max(ex, ey)) continue;
       value = std::atan2(y, x) * 180. / pi;
     } else {
       if(!station.scalar_value(phase[component], i, value, error) || !std::isfinite(error) ||

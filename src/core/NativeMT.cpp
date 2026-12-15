@@ -304,41 +304,14 @@ struct NativeMTStationAccess {
   enum Status { Available, Masked, Missing, UndefinedPhase };
   static Status get(const MTStationData &s, unsigned f, RealDataType type, double &value, double &error)
   {
-    const unsigned c = type_to_column_table.at(type);
-    const auto &m = NativeMT::mapping(type);
-    const std::string observable(m.observable);
-    if(observable.find("impedance_") == 0) {
-      if(!s.Z_mask.at(c).at(f)) return Masked;
-      value = std::string(m.component) == "real" ? s.Z.at(c).at(f).real() : s.Z.at(c).at(f).imag();
-      error = s.Z_err_floor.at(c).at(f);
-    } else if(observable.find("induction_") == 0) {
-      if(!s.T_mask.at(c).at(f)) return Masked;
-      value = std::string(m.component) == "real" ? s.T.at(c).at(f).real() : s.T.at(c).at(f).imag();
-      // Older projects may have stored the absolute floor alone here.
-      error = s.T_err.at(c).at(f);
-      if(!std::isfinite(s.T_err_floor.at(c).at(f)))
-        error = s.T_err_floor.at(c).at(f);
-      else if(std::isfinite(error) && error >= 0)
-        error = std::max(error, s.T_err_floor.at(c).at(f));
-    } else if(observable.find("phase_tensor_") == 0) {
-      if(!s.PT_mask.at(c).at(f)) return Masked;
-      value = s.PT.at(c).at(f); error = s.PT_err.at(c).at(f);
-    } else {
-      if(!s.Z_mask.at(c).at(f)) return Masked;
-      if(rho(type)) {
-        value = s.Rho.at(c).at(f); error = s.Rho_err.at(c).at(f);
-      } else {
-        const auto z = s.Z.at(c).at(f);
-        // Explicit scalar phases are valid even when no impedance was supplied.
-        // Derived phases retain atan2's quadrant; a zero impedance has no phase.
-        if(std::isnan(z.real()) || std::isnan(z.imag())) {
-          value = s.Phs.at(c).at(f); error = s.Phs_err.at(c).at(f);
-          return std::isnan(value) ? Missing : Available;
-        }
+    if(!s.scalar_sample(type, f, value, error)) return Masked;
+    if(phase(type)) {
+      const auto z = s.Z.at(type_to_column_table.at(type)).at(f);
+      // Explicit scalar phases remain valid without a complete impedance.
+      if(!std::isnan(z.real()) && !std::isnan(z.imag())) {
         require(std::isfinite(z.real()) && std::isfinite(z.imag()), "Non-finite impedance used to derive phase: " + s.name());
         if(z == std::complex<double>(0., 0.)) return UndefinedPhase;
         value = std::atan2(z.imag(), z.real()) * 180. / std::acos(-1.);
-        error = s.Phs_err.at(c).at(f);
       }
     }
     // The EDI reader represents its explicit EMPTY sentinel as NaN.

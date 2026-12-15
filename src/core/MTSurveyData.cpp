@@ -18,7 +18,6 @@
  */
 
 #include "core/MTSurveyData.h"
-#include "core/SurveyExport.h"
 
 #include "core/EDIFileReader.h"
 
@@ -91,6 +90,28 @@ void MTSurveyData::load_from_gofem(const std::string &file_path)
 void MTSurveyData::load_from_native_responses(const std::string &file_path)
 {
   load_responses(file_path, MTResponseData::Format::Native);
+}
+
+void MTSurveyData::restore_response_errors()
+{
+  // Versions 2–4 retained the original scalar rows alongside station arrays
+  // with only one error per complex pair. Leave edited grids and values alone.
+  for(auto &entry: MTResponseData::stations(m_response_observations)) {
+    auto it = m_stations_data.find(entry.first);
+    if(it == m_stations_data.end()) continue;
+    auto &data = it->second;
+    auto &raw = entry.second;
+    if(data.freqs != raw.freqs) continue;
+    if(data.error_floor != 0.) raw.set_error_floor(data.error_floor);
+    data.Z_err = std::move(raw.Z_err);
+    data.Z_imag_err = std::move(raw.Z_imag_err);
+    data.T_err = std::move(raw.T_err);
+    data.T_imag_err = std::move(raw.T_imag_err);
+    data.apply_error_floor();
+    data.Rho_err = std::move(raw.Rho_err);
+    data.Phs_err = std::move(raw.Phs_err);
+    data.PT_err = std::move(raw.PT_err);
+  }
 }
 
 std::vector<std::string> MTSurveyData::get_stations_names() const
@@ -203,20 +224,6 @@ std::vector<double> MTSurveyData::get_unique_periods() const
   }
 
   return {periods_set.begin(), periods_set.end()};
-}
-
-void MTSurveyData::write_gofem(const std::string &file,
-                               const std::vector<RealDataType> &types,
-                               const std::vector<double> &periods) const
-{
-  NativeMT::Options options; options.types=types; options.periods=periods;
-  const auto result=SurveyExport::prepare(*this,options,SurveyExport::Format::GoFEM);
-  const std::array<std::string,3> paths{{file,file+".recvs",file+".freqs"}};
-  const std::array<std::string,3> texts{{result.data_text,result.receiver_text,result.frequency_text}};
-  for(unsigned i=0;i<paths.size();++i) {
-    std::ofstream out(paths[i]);out<<texts[i];
-    if(!out) throw std::runtime_error("Cannot write export file " + paths[i]);
-  }
 }
 
 void MTSurveyData::set_error_floor(double error_floor)

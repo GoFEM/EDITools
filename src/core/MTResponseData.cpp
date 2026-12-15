@@ -111,7 +111,7 @@ std::map<std::string, MTStationData> stations(const std::vector<Scalar> &rows)
     station.calculate_apparent_resistivity();
     station.calculate_phase();
     station.calculate_phase_tensor();
-    station.propagate_rho_phase_error();
+    station.set_error_floor(0.);
     assign(true);
   }
   return stations;

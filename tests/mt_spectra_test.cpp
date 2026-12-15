@@ -124,11 +124,13 @@ void reader() {
     check(station.scalar_value(real[c], 0, value, error), "Spectral impedance unavailable");
     near(value, factor * impedance[c].real()); near(error, factor * expected.impedanceError[c]);
     check(station.scalar_value(imag[c], 0, value, error), "Spectral imaginary impedance unavailable");
-    near(value, factor * impedance[c].imag());
+    near(value, factor * impedance[c].imag()); near(error, factor * expected.impedanceError[c]);
   }
   double value, error;
   check(station.scalar_value(RealTzx, 0, value, error), "Spectral tipper unavailable");
   near(value, tipper[0].real()); near(error, expected.tipperError[0]);
+  check(station.scalar_value(ImagTzx, 0, value, error), "Spectral imaginary tipper unavailable");
+  near(value, tipper[0].imag()); near(error, expected.tipperError[0]);
   check(station.scalar_value(RhoZxy, 0, value, error), "Derived resistivity unavailable");
   near(value, .2 * std::norm(impedance[1]) / 2.);
   check(station.scalar_value(PhsZxy, 0, value, error), "Derived phase unavailable");
@@ -188,10 +190,12 @@ void reader() {
     check(!sparse.scalar_value(type, 0, value, error), "An omitted MT component became an observation");
   check(!sparse.scalar_value(RealZxy, 1, value, error) && sparse.scalar_value(ImagZxy, 1, value, error),
         "An EMPTY scalar should not hide its valid partner");
-  near(value, 4. * factor);
+  near(value, 4. * factor); near(error, .3 * factor);
   const auto noVariance = load(header + grid + ">ZXXR // 2\n1 2\n>ZXXI // 2\n3 4\n");
   check(noVariance.scalar_value(RealZxx, 0, value, error) && std::isnan(error),
         "Missing variance must leave the observation available with unknown error");
+  check(noVariance.scalar_value(ImagZxx, 0, value, error) && std::isnan(error),
+        "Missing variance propagated as zero for the imaginary scalar");
   const auto invalidVariance = load(header + grid + ">ZXXR // 2\n1 2\n>ZXX.VAR // 2\ninf NaN\n");
   for(unsigned f : {0u, 1u})
     check(invalidVariance.scalar_value(RealZxx, f, value, error) && std::isnan(error),

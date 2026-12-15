@@ -89,23 +89,31 @@ void MTStationData::set_frequencies(const std::set<double> &fvalues)
 
 bool MTStationData::scalar_value(RealDataType type, unsigned f, double &value, double &error) const
 {
+  return scalar_sample(type, f, value, error) && std::isfinite(value);
+}
+
+bool MTStationData::scalar_sample(RealDataType type, unsigned f, double &value, double &error) const
+{
   if(!is_active || f >= freqs.size()) return false;
   const auto column = type_to_column_table.find(type);
   if(column == type_to_column_table.end()) return false;
   const auto c = column->second;
   switch(type) {
   case RealZxx: case RealZxy: case RealZyx: case RealZyy:
-  case ImagZxx: case ImagZxy: case ImagZyx: case ImagZyy:
+  case ImagZxx: case ImagZxy: case ImagZyx: case ImagZyy: {
     if(!Z_mask[c][f]) return false;
-    value = (type == RealZxx || type == RealZxy || type == RealZyx || type == RealZyy) ?
-      Z[c][f].real() : Z[c][f].imag();
-    error = Z_err_floor[c][f];
+    const bool real = type == RealZxx || type == RealZxy || type == RealZyx || type == RealZyy;
+    value = real ? Z[c][f].real() : Z[c][f].imag();
+    error = (real ? Z_err_floor : Z_imag_err_floor)[c][f];
     break;
-  case RealTzx: case RealTzy: case ImagTzx: case ImagTzy:
+  }
+  case RealTzx: case RealTzy: case ImagTzx: case ImagTzy: {
     if(!T_mask[c][f]) return false;
-    value = (type == RealTzx || type == RealTzy) ? T[c][f].real() : T[c][f].imag();
-    error = T_err_floor[c][f];
+    const bool real = type == RealTzx || type == RealTzy;
+    value = real ? T[c][f].real() : T[c][f].imag();
+    error = (real ? T_err_floor : T_imag_err_floor)[c][f];
     break;
+  }
   case PTxx: case PTxy: case PTyx: case PTyy:
     if(!PT_mask[c][f]) return false;
     value = PT[c][f]; error = PT_err[c][f];
@@ -120,7 +128,7 @@ bool MTStationData::scalar_value(RealDataType type, unsigned f, double &value, d
     break;
   default: return false;
   }
-  return std::isfinite(value);
+  return true;
 }
 
 void MTStationData::set_data(double frequency,
@@ -155,11 +163,11 @@ void MTStationData::set_scalar(RealDataType type, unsigned index, double value, 
   case RealZxx: case RealZxy: case RealZyx: case RealZyy:
     Z[c][index].real(value); Z_err_floor[c][index] = Z_err[c][index] = error; break;
   case ImagZxx: case ImagZxy: case ImagZyx: case ImagZyy:
-    Z[c][index].imag(value); Z_err_floor[c][index] = Z_err[c][index] = error; break;
+    Z[c][index].imag(value); Z_imag_err_floor[c][index] = Z_imag_err[c][index] = error; break;
   case RealTzx: case RealTzy:
     T[c][index].real(value); T_err_floor[c][index] = T_err[c][index] = error; break;
   case ImagTzx: case ImagTzy:
-    T[c][index].imag(value); T_err_floor[c][index] = T_err[c][index] = error; break;
+    T[c][index].imag(value); T_imag_err_floor[c][index] = T_imag_err[c][index] = error; break;
   case PTxx: case PTxy: case PTyx: case PTyy:
     PT[c][index] = value; PT_err[c][index] = error; break;
   case RhoZxx: case RhoZxy: case RhoZyx: case RhoZyy:
@@ -231,8 +239,9 @@ void MTStationData::set_size(const unsigned n_frequencies, bool missing_values)
   Rho_err.assign(4, dvector(n_frequencies));
   Phs_err.assign(4, dvector(n_frequencies));
   PT_err.assign(4, dvector(n_frequencies));
-  T_err_floor = T_err;
-  Z_err_floor = Z_err;
+  T_imag_err_floor = T_imag_err = T_err_floor = T_err;
+  Z_imag_err_floor = Z_imag_err = Z_err_floor = Z_err;
+  error_floor = 0.;
 
   Z_mask.assign(4, std::vector<bool>(n_frequencies, true));
   T_mask.assign(2, std::vector<bool>(n_frequencies, true));
@@ -250,6 +259,8 @@ void MTStationData::decimate()
     T[i] = decimate_vector(T[i]);
     T_err[i] = decimate_vector(T_err[i]);
     T_err_floor[i] = decimate_vector(T_err_floor[i]);
+    T_imag_err[i] = decimate_vector(T_imag_err[i]);
+    T_imag_err_floor[i] = decimate_vector(T_imag_err_floor[i]);
     T_mask[i] = decimate_vector(T_mask[i]);
   }
 
@@ -258,6 +269,8 @@ void MTStationData::decimate()
     Z[i] = decimate_vector(Z[i]);
     Z_err[i] = decimate_vector(Z_err[i]);
     Z_err_floor[i] = decimate_vector(Z_err_floor[i]);
+    Z_imag_err[i] = decimate_vector(Z_imag_err[i]);
+    Z_imag_err_floor[i] = decimate_vector(Z_imag_err_floor[i]);
     Z_mask[i] = decimate_vector(Z_mask[i]);
 
     Rho[i] = decimate_vector(Rho[i]);
@@ -298,7 +311,7 @@ void MTStationData::get_tipper(std::vector<dvector> &data,
     data[3][i] = T[1][i].imag();
   }
 
-  error = {T_err_floor[0], T_err_floor[1], T_err_floor[0], T_err_floor[1]};
+  error = {T_err_floor[0], T_err_floor[1], T_imag_err_floor[0], T_imag_err_floor[1]};
 }
 
 void MTStationData::get_phase_tensor(std::vector<dvector> &data,
@@ -341,24 +354,23 @@ void MTStationData::calculate_phase()
       Phs[i][fidx] = 180. / M_PI * atan2(Z[i][fidx].imag(), Z[i][fidx].real());
 }
 
+namespace {
+Eigen::Matrix2d inverse_real(const std::vector<cvector> &z, unsigned f)
+{
+  Eigen::Matrix2d x;
+  x << z[0][f].real(), z[1][f].real(), z[2][f].real(), z[3][f].real();
+  return x.inverse();
+}
+}
+
 void MTStationData::calculate_phase_tensor()
 {
-  for(unsigned fidx = 0; fidx < freqs.size(); ++fidx)
-  {
-    Eigen::Matrix<double, 2, 2, Eigen::RowMajor> X, Y;
-
-    X(0,0) = Z[0][fidx].real(); X(0,1) = Z[1][fidx].real();
-    X(1,0) = Z[2][fidx].real(); X(1,1) = Z[3][fidx].real();
-
-    Y(0,0) = Z[0][fidx].imag(); Y(0,1) = Z[1][fidx].imag();
-    Y(1,0) = Z[2][fidx].imag(); Y(1,1) = Z[3][fidx].imag();
-
-    auto PT_mat = X.inverse() * Y;
-
-    PT[0][fidx] = PT_mat(0,0);
-    PT[1][fidx] = PT_mat(0,1);
-    PT[2][fidx] = PT_mat(1,0);
-    PT[3][fidx] = PT_mat(1,1);
+  for(unsigned f = 0; f < freqs.size(); ++f) {
+    Eigen::Matrix2d y;
+    y << Z[0][f].imag(), Z[1][f].imag(), Z[2][f].imag(), Z[3][f].imag();
+    const Eigen::Matrix2d phi = inverse_real(Z, f) * y;
+    for(unsigned c = 0; c < 4; ++c)
+      PT[c][f] = phi(c / 2, c % 2);
   }
 }
 
@@ -370,29 +382,36 @@ void MTStationData::set_error_floor(double val)
   propagate_phase_tensor_error();
 }
 
+void MTStationData::load_shared_errors()
+{
+  // Some legacy projects stored just the absolute floor for tipper errors.
+  for(size_t c = 0; c < T_err.size(); ++c)
+    for(size_t f = 0; f < T_err[c].size(); ++f) {
+      auto &effective = T_err_floor.at(c).at(f);
+      const double measured = T_err[c][f];
+      if(std::isfinite(effective))
+        effective = measured >= 0. ? std::max(measured, effective) : measured;
+    }
+  Z_imag_err = Z_err;
+  Z_imag_err_floor = Z_err_floor;
+  T_imag_err = T_err;
+  T_imag_err_floor = T_err_floor;
+}
+
 void MTStationData::apply_error_floor()
 {
-  for(size_t i = 0; i < T.size(); ++i)
-  {
-    for(size_t j = 0; j < T[i].size(); ++j)
-    {
-      const double measured = T_err[i][j];
-      T_err_floor[i][j] = measured >= 0. ? std::max(measured, error_floor) : measured;
-    }
-  }
-
-  for(size_t j = 0; j < Z[0].size(); ++j)
-  {
-    {
-      const double err = std::abs(Z[1][j]) * error_floor;
-      Z_err_floor[0][j] = (err > Z_err[0][j]) ? err : Z_err[0][j];
-      Z_err_floor[1][j] = (err > Z_err[1][j]) ? err : Z_err[1][j];
-    }
-
-    {
-      const double err = std::abs(Z[2][j]) * error_floor;
-      Z_err_floor[2][j] = (err > Z_err[2][j]) ? err : Z_err[2][j];
-      Z_err_floor[3][j] = (err > Z_err[3][j]) ? err : Z_err[3][j];
+  const auto effective = [](double measured, double floor) {
+    return measured >= 0. ? std::max(measured, floor) : measured;
+  };
+  for(size_t f = 0; f < freqs.size(); ++f) {
+    for(unsigned row = 0; row < 2; ++row) {
+      T_err_floor[row][f] = effective(T_err[row][f], error_floor);
+      T_imag_err_floor[row][f] = effective(T_imag_err[row][f], error_floor);
+      const double floor = std::abs(Z[row + 1][f]) * error_floor;
+      for(unsigned c = 2 * row; c < 2 * row + 2; ++c) {
+        Z_err_floor[c][f] = effective(Z_err[c][f], floor);
+        Z_imag_err_floor[c][f] = effective(Z_imag_err[c][f], floor);
+      }
     }
   }
 }
@@ -496,164 +515,30 @@ std::set<RealDataType> MTStationData::active_types() const
 
 void MTStationData::propagate_rho_phase_error()
 {
-  for(size_t i = 0; i < Z.size(); ++i)
-  {
-    for(size_t j = 0; j < Z[i].size(); ++j)
-    {
-      const dcomplex z = Z[i][j];
-      const double ze = Z_err_floor[i][j];
-      const double omega = 2. * M_PI * freqs[j];
-      const double absz = std::abs(z);
-      Rho_err[i][j] = std::abs(sqrt(pow((2*absz)/(mu0*omega), 2.) * ze*ze));
-      Phs_err[i][j] = 180. / M_PI * ze / absz;
+  for(size_t c = 0; c < Z.size(); ++c)
+    for(size_t f = 0; f < freqs.size(); ++f) {
+      const auto z = Z[c][f];
+      const double sx = Z_err_floor[c][f], sy = Z_imag_err_floor[c][f];
+      Rho_err[c][f] = std::hypot(z.real() * sx, z.imag() * sy) / (mu0 * M_PI * freqs[f]);
+      Phs_err[c][f] = 180. / M_PI * std::hypot(z.imag() * sx, z.real() * sy) / std::norm(z);
     }
-  }
-
 }
 
 void MTStationData::propagate_phase_tensor_error()
 {
-  double dPTdX[2][2][2][2],
-         dPTdY[2][2][2][2];
-
-  dcomplex Zt[2][2];
-  double PTt[2][2], PTt_err[2][2];
-
-  for(size_t f = 0; f < freqs.size(); ++f)
-  {
-    PTt[0][0] = PT[0][f];
-    PTt[0][1] = PT[1][f];
-    PTt[1][0] = PT[2][f];
-    PTt[1][1] = PT[3][f];
-
-    Zt[0][0] = Z[0][f];
-    Zt[0][1] = Z[1][f];
-    Zt[1][0] = Z[2][f];
-    Zt[1][1] = Z[3][f];
-
-    const double detX = Zt[0][0].real()*Zt[1][1].real() - Zt[1][0].real()*Zt[0][1].real();
-
-    {
-      dPTdX[0][0][0][0] =(-PTt[0][0] * Zt[1][1].real()) / detX;
-      dPTdX[0][0][0][1] =( PTt[0][0] * Zt[1][0].real() - Zt[1][0].imag()) / detX;
-      dPTdX[0][0][1][0] =( PTt[0][0] * Zt[0][1].real()) / detX;
-      dPTdX[0][0][1][1] =(-PTt[0][0] * Zt[0][0].real() + Zt[0][0].imag()) / detX;
-
-      dPTdY[0][0][0][0] = Zt[1][1].real() / detX;
-      dPTdY[0][0][0][1] = 0;
-      dPTdY[0][0][1][0] =-Zt[0][1].real() / detX;
-      dPTdY[0][0][1][1] = 0;
-    }
-
-    // dPTxy
-    {
-      dPTdX[0][1][0][0] = (-PTt[0][1] * Zt[1][1].real()) / detX;
-      dPTdX[0][1][0][1] = ( PTt[0][1] * Zt[1][0].real() - Zt[1][1].imag()) / detX;
-      dPTdX[0][1][1][0] = ( PTt[0][1] * Zt[0][1].real()) / detX;
-      dPTdX[0][1][1][1] = (-PTt[0][1] * Zt[0][0].real() + Zt[0][1].imag()) / detX;
-
-      dPTdY[0][1][0][0] = 0;
-      dPTdY[0][1][0][1] = Zt[1][1].real() / detX;
-      dPTdY[0][1][1][0] = 0;
-      dPTdY[0][1][1][1] =-Zt[0][1].real() / detX;
-    }
-
-    // dPTyx
-    {
-      dPTdX[1][0][0][0] = (-PTt[1][0] * Zt[1][1].real() + Zt[1][0].imag()) / detX;
-      dPTdX[1][0][0][1] = ( PTt[1][0] * Zt[1][0].real()) / detX;
-      dPTdX[1][0][1][0] = ( PTt[1][0] * Zt[0][1].real() - Zt[0][0].imag()) / detX;
-      dPTdX[1][0][1][1] = (-PTt[1][0] * Zt[0][0].real()) / detX;
-
-      dPTdY[1][0][0][0] =-Zt[1][0].real() / detX;
-      dPTdY[1][0][0][1] = 0;
-      dPTdY[1][0][1][0] = Zt[0][0].real() / detX;
-      dPTdY[1][0][1][1] = 0;
-    }
-
-    // dPTyy
-    {
-      dPTdX[1][1][0][0] = (-PTt[1][1] * Zt[1][1].real() + Zt[1][1].imag()) /  detX;
-      dPTdX[1][1][0][1] = ( PTt[1][1] * Zt[1][0].real()) / detX;
-      dPTdX[1][1][1][0] = ( PTt[1][1] * Zt[0][1].real() - Zt[0][1].imag()) / detX;
-      dPTdX[1][1][1][1] = (-PTt[1][1] * Zt[0][0].real()) / detX;
-
-      dPTdY[1][1][0][0] = 0;
-      dPTdY[1][1][0][1] =-Zt[1][0].real() / detX;
-      dPTdY[1][1][1][0] = 0;
-      dPTdY[1][1][1][1] = Zt[0][0].real() / detX;
-    }
-
-    for(int k = 0; k < 2; ++k)
-      for(int l = 0; l < 2; ++l)
-      {
-        double propagated_error = 0;
-        for (int i = 0; i < 2; ++i)
-          for (int j = 0; j < 2; ++j)
-            propagated_error += pow(dPTdY[k][l][i][j], 2.)*pow(Z_err_floor[j+2*i][f], 2.) +
-                                pow(dPTdX[k][l][i][j], 2.)*pow(Z_err_floor[j+2*i][f], 2.);
-
-        PTt_err[k][l] = sqrt(propagated_error);
+  // For Phi = X^-1 Y, dPhi = X^-1 (dY - dX Phi). Each real and imaginary
+  // measurement contributes independently, even when their errors differ.
+  for(unsigned f = 0; f < freqs.size(); ++f) {
+    const auto inverse = inverse_real(Z, f);
+    for(unsigned k = 0; k < 2; ++k)
+      for(unsigned l = 0; l < 2; ++l) {
+        double error = 0.;
+        for(unsigned i = 0; i < 2; ++i) {
+          error = std::hypot(error, inverse(k,i) * Z_imag_err_floor[2*i + l][f]);
+          for(unsigned j = 0; j < 2; ++j)
+            error = std::hypot(error, inverse(k,i) * PT[2*j + l][f] * Z_err_floor[2*i + j][f]);
+        }
+        PT_err[2*k + l][f] = error;
       }
-
-    PT_err[0][f] = PTt_err[0][0];
-    PT_err[1][f] = PTt_err[0][1];
-    PT_err[2][f] = PTt_err[1][0];
-    PT_err[3][f] = PTt_err[1][1];
-
   }
-}
-
-double MTStationData::rms(const MTStationData &other) const
-{
-  unsigned n = 0;
-  double residual = 0;
-
-  auto add = [&](double observed, double predicted, double error,
-                 double response_error, bool active, bool phase = false) {
-    if(!active || !std::isfinite(observed) || !std::isfinite(predicted) ||
-       !std::isfinite(error) || error <= 0 ||
-       !std::isfinite(response_error) || response_error <= 0)
-      return;
-    const double difference = phase ? std::remainder(observed - predicted, 360.) : observed - predicted;
-    residual += std::pow(difference / error, 2.);
-    ++n;
-  };
-
-  if(is_active && other.is_active)
-    for(size_t j = 0; j < freqs.size(); ++j) {
-      auto match = std::find(other.freqs.begin(), other.freqs.end(), freqs[j]);
-      if(match == other.freqs.end()) {
-        // EDI and exported response frequencies may differ in printed precision.
-        double closest = 1e-3;
-        for(auto it = other.freqs.begin(); it != other.freqs.end(); ++it) {
-          const double distance = std::abs(*it - freqs[j]) / freqs[j];
-          if(distance < closest) { closest = distance; match = it; }
-        }
-      }
-      if(match == other.freqs.end()) continue;
-      const auto k = std::distance(other.freqs.begin(), match);
-      for(size_t i = 0; i < Z.size(); ++i) {
-        const bool impedance_active = Z_mask[i][j] && other.Z_mask[i][k];
-        add(Z[i][j].real(), other.Z[i][k].real(), Z_err_floor[i][j], other.Z_err_floor[i][k], impedance_active);
-        add(Z[i][j].imag(), other.Z[i][k].imag(), Z_err_floor[i][j], other.Z_err_floor[i][k], impedance_active);
-        // Prefer matching complex impedance; its derived rho/phase are not
-        // additional independent observations when their errors are available.
-        const bool matchedImpedance = impedance_active && std::isfinite(std::abs(Z[i][j])) &&
-          std::isfinite(std::abs(other.Z[i][k])) && std::isfinite(Z_err_floor[i][j]) &&
-          Z_err_floor[i][j]>0. && std::isfinite(other.Z_err_floor[i][k]) && other.Z_err_floor[i][k]>0.;
-        if(!matchedImpedance) {
-          add(Rho[i][j], other.Rho[i][k], Rho_err[i][j], other.Rho_err[i][k], impedance_active);
-          add(Phs[i][j], other.Phs[i][k], Phs_err[i][j], other.Phs_err[i][k], impedance_active, true);
-        }
-        add(PT[i][j], other.PT[i][k], PT_err[i][j], other.PT_err[i][k], PT_mask[i][j] && other.PT_mask[i][k]);
-        if(i < T.size()) {
-          const bool tipper_active = T_mask[i][j] && other.T_mask[i][k];
-          add(T[i][j].real(), other.T[i][k].real(), T_err_floor[i][j], other.T_err_floor[i][k], tipper_active);
-          add(T[i][j].imag(), other.T[i][k].imag(), T_err_floor[i][j], other.T_err_floor[i][k], tipper_active);
-        }
-      }
-    }
-
-  return n ? std::sqrt(residual / n) : std::numeric_limits<double>::quiet_NaN();
 }

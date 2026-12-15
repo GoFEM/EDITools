@@ -80,10 +80,6 @@ public:
 
   std::vector<double> get_unique_periods() const;
 
-  void write_gofem(const std::string &file,
-                   const std::vector<RealDataType> &types,
-                   const std::vector<double> &periods) const;
-
   void set_error_floor(double error_floor);
 
   unsigned n_stations() const;
@@ -95,7 +91,10 @@ public:
 
 private:
   friend class boost::serialization::access;
+  friend class SurveyHistory;
   friend struct PeriodResamplingAccess;
+
+  void restore_response_errors();
 
   template<class Archive>
   void serialize(Archive & ar, const unsigned int version)
@@ -110,6 +109,8 @@ private:
       else if(Archive::is_loading::value) { m_resampling_info = {}; m_resampling_source.reset(); }
       if(version >= 4) ar & m_topography;
       else if(Archive::is_loading::value) m_topography = {};
+      if(Archive::is_loading::value && version < 5 && !m_response_observations.empty())
+        restore_response_errors();
   }
 
 private:
@@ -122,6 +123,6 @@ private:
   std::shared_ptr<MTSurveyData> m_resampling_source;
 };
 
-BOOST_CLASS_VERSION(MTSurveyData, 4)
+BOOST_CLASS_VERSION(MTSurveyData, 5)
 
 #endif // MT_SURVEY_DATA_H

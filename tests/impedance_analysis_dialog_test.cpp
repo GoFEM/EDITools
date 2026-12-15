@@ -21,6 +21,8 @@
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -267,7 +269,18 @@ void dataErrors(const std::shared_ptr<MTSurveyData> &original) {
     control<QPushButton>(validity,"validityRun")->click();
     std::vector<dvector> values,after;
     station.get_apparent_resistivity(values,after); check(after==rhoErrors,"Rho+ overwrote resistivity errors");
-    station.get_phase(values,after); check(after==phaseErrors,"Rho+ overwrote phase errors");
+    // Both diagonals of this half-space fixture have zero impedance. Their
+    // phase uncertainty is undefined, and NaN compares unequal to itself.
+    station.get_phase(values,after);
+    check(after.size()==phaseErrors.size(),"Rho+ changed phase error dimensions");
+    for(unsigned c=0;c<after.size();++c) {
+      if(c==0 || c==3)
+        check(std::all_of(phaseErrors[c].begin(),phaseErrors[c].end(),[](double e){return std::isnan(e);}),
+              "Zero impedance acquired a defined phase error");
+      check(std::equal(after[c].begin(),after[c].end(),phaseErrors[c].begin(),phaseErrors[c].end(),
+                       [](double a,double b){return a==b || (std::isnan(a) && std::isnan(b));}),
+            "Rho+ overwrote phase errors");
+    }
   }
 }
 }

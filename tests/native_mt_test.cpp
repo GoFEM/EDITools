@@ -1,4 +1,8 @@
 #include "core/NativeMT.h"
+#include "core/FitStatistics.h"
+#include "core/ImpedanceAnalysis.h"
+#include <boost/archive/binary_iarchive.hpp>
+#include <boost/archive/binary_oarchive.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -306,6 +310,10 @@ void response_detection()
   const auto nativeRows = MTResponseData::read(native);
   check(nativeRows.size() == 1 && nativeRows[0].frequency == 113. && nativeRows[0].receiver == "2",
         "Numeric native receiver mistaken for frequency");
+  std::istringstream ambiguous(native.str());
+  const auto forced = MTResponseData::read(ambiguous, MTResponseData::Format::GoFEM);
+  check(forced.size() == 1 && forced[0].frequency == 2. && forced[0].receiver == "real" &&
+        forced[0].type == RealZxy, "Explicit GoFEM format did not override native detection");
   std::istringstream offset("skip\n133 2 PW S01 0 .01");
   offset.seekg(5);
   check(MTResponseData::read(offset).front().type == RealTzx, "Detection ignored initial stream position");
@@ -386,25 +394,115 @@ void response_import()
 
 void response_rms()
 {
-  auto observed = station("S01", {1., 2., 4.});
-  std::istringstream partial(
-    "2 S01 impedance_xy imag 0.0022 0.0001\n"
-    "2 S01 impedance_xy real 0.0021 0.0001\n"
-    "8 S01 impedance_xy real 9 0.0001\n");
-  auto responses = read_responses(partial);
-  near(observed.rms(responses.at("S01")), std::sqrt(2.5));
-  observed.set_data_mask(RealZxy, 2., false);
-  check(std::isnan(observed.rms(responses.at("S01"))), "RMS included masked/unmatched observations");
+  MTSurveyData response;
+  response.load_from_native_responses(NATIVE_MT_TEST_DATA "/native_mt_example.data");
+  auto survey = response;
+  auto &observed = survey.get_station_data("S01");
+  observed.set_size(2, true);
+  observed.set_frequencies({1., 8.});
+  observed.set_data(1., {RealZxy, ImagZxy}, {.0021, .0022}, {.00005, .0002});
+  observed.set_data(8., {RealZxy}, {99.}, {.0001});
+  auto bin = FitStatistics::station(observed, response);
+  check(bin.count == 2, "Station RMS included unmatched samples");
+  near(bin.rms(), std::sqrt(2.5));
+  const auto full = FitStatistics::compare(survey, response);
+  check(full.available == 24 && full.stations.at("S01").count == bin.count, "Station and survey counts differ");
+  near(full.total.rms(), bin.rms());
 
-  std::istringstream rounded("1.0000001 S01 impedance_xy real 0.0021 0.0001\n");
-  responses = read_responses(rounded);
-  near(observed.rms(responses.at("S01")), 1.);
+  observed.set_data(1., {ImagZxy}, {.0022}, {.00005});
+  bin = FitStatistics::station(observed, response, FitStatistics::ErrorSource::Observed);
+  near(bin.rms(), std::sqrt(10.));
+  near(bin.rms(), FitStatistics::compare(survey, response, FitStatistics::ErrorSource::Observed).total.rms());
+  observed.set_data(1., {RealZxy}, {.0021}, {NAN});
+  check(FitStatistics::station(observed, response, FitStatistics::ErrorSource::Observed).count == 1,
+        "An invalid real error suppressed the imaginary residual");
+  check(FitStatistics::station(observed, response).count == 2, "Response normalization required observed errors");
+  observed.set_data_mask(RealZxy, 1., false);
+  check(std::isnan(FitStatistics::station(observed, response).rms()), "RMS included masked observations");
 
-  std::istringstream phase_only("1 S01 phase_xy value 405 2\n");
-  responses = read_responses(phase_only);
-  near(observed.rms(responses.at("S01")), 0.);
+  observed.set_size(1, true); observed.set_frequencies({1.0000001});
+  observed.set_scalar(RealZxy, 0, .0021, .0001);
+  near(FitStatistics::station(observed, response).rms(), 1.);
+  observed.set_scalar(RealZxy, 0, NAN, .0001);
+  observed.set_scalar(PhsZxy, 0, 405., 2.);
+  near(FitStatistics::station(observed, response).rms(), 0.);
   observed.set_active(false);
-  check(std::isnan(observed.rms(responses.at("S01"))), "RMS included disabled station");
+  check(std::isnan(FitStatistics::station(observed, response).rms()), "RMS included disabled station");
+}
+
+void independent_errors()
+{
+  const auto rows = parse(
+    "1 S01 impedance_xy imag .004 .0004\n"
+    "1 S01 impedance_xy real .003 .0001\n"
+    "1 S01 induction_x real .1 .01\n"
+    "1 S01 induction_x imag .2 .08\n");
+  auto s = MTResponseData::stations(rows).at("S01");
+  auto config = options();
+  config.types = {RealZxy, ImagZxy, RealTzx, ImagTzx, RhoZxy, PhsZxy};
+  auto checkErrors = [&](const MTStationData &sample, double real, double imaginary, double tx, double ty) {
+    auto output = prepare({&sample}, config);
+    near(find(output, RealZxy).error, real);
+    near(find(output, ImagZxy).error, imaginary);
+    near(find(output, RealTzx).error, tx);
+    near(find(output, ImagTzx).error, ty);
+    const double rho = find(output, RhoZxy).value;
+    near(find(output, RhoZxy).error, 2. * rho * std::hypot(.6 * real, .8 * imaginary) / .005);
+    near(find(output, PhsZxy).error, 180. / std::acos(-1.) * std::hypot(.8 * real, .6 * imaginary) / .005);
+    std::vector<dvector> values, errors;
+    sample.get_tipper(values, errors);
+    near(errors[0][0], tx); near(errors[2][0], ty);
+    const auto xy = ImpedanceAnalysis::sample(sample, ImpedanceAnalysis::Quantity::XY, 0);
+    near(xy.error, real); near(xy.imagError, imaginary);
+    near(xy.rhoError, find(output, RhoZxy).error); near(xy.phaseError, find(output, PhsZxy).error);
+  };
+  checkErrors(s, .0001, .0004, .01, .08);
+  s.set_error_floor(.05);
+  checkErrors(s, .00025, .0004, .05, .08);
+  std::stringstream bytes;
+  { boost::archive::binary_oarchive archive(bytes); archive << s; }
+  MTStationData loaded;
+  { boost::archive::binary_iarchive archive(bytes); archive >> loaded; }
+  checkErrors(loaded, .00025, .0004, .05, .08);
+  loaded.set_error_floor(0.);
+  loaded.decimate();
+  checkErrors(loaded, .0001, .0004, .01, .08);
+
+  // A v0 station stored only the shared error. Exercise its old wire fields.
+  auto old = station();
+  old.set_error_floor(.05);
+  std::stringstream legacy;
+  { boost::archive::binary_oarchive archive(legacy); boost::serialization::access::serialize(archive, old, 0); }
+  { boost::archive::binary_iarchive archive(legacy); boost::serialization::access::serialize(archive, loaded, 0); }
+  auto exported = prepare({&loaded}, config);
+  near(find(exported, RealZxy).error, find(exported, ImagZxy).error);
+  near(find(exported, RealTzx).error, find(exported, ImagTzx).error);
+  loaded.set_error_floor(0.);
+  near(find(prepare({&loaded}, config), ImagTzx).error, .01);
+}
+
+void tensor_errors()
+{
+  // X is the identity, so each output row has its own independent errors.
+  auto data = MTResponseData::stations(parse(
+    "1 S01 impedance_xx real 1 .01\n1 S01 impedance_xx imag 2 .02\n"
+    "1 S01 impedance_xy real 0 .03\n1 S01 impedance_xy imag 3 .04\n"
+    "1 S01 impedance_yx real 0 .05\n1 S01 impedance_yx imag 4 .06\n"
+    "1 S01 impedance_yy real 1 .07\n1 S01 impedance_yy imag 5 .08\n")).at("S01");
+  std::vector<dvector> values, errors;
+  data.get_phase_tensor(values, errors);
+  near(errors[0][0], std::hypot(.02, std::hypot(2.*.01, 4.*.03)));
+  near(errors[1][0], std::hypot(.04, std::hypot(3.*.01, 5.*.03)));
+  near(errors[2][0], std::hypot(.06, std::hypot(2.*.05, 4.*.07)));
+  near(errors[3][0], std::hypot(.08, std::hypot(3.*.05, 5.*.07)));
+  using namespace ImpedanceAnalysis;
+  const auto rotated = sample(data, Quantity::XY, 0, 90.);
+  near(rotated.error, .05); near(rotated.imagError, .06);
+  near(rotated.rhoError, 2. * rotated.resistivity() * .06 / 4.);
+  near(rotated.phaseError, 180. / std::acos(-1.) * .05 / 4.);
+  const auto mean = sample(data, Quantity::Berdichevsky, 0);
+  near(mean.error, std::hypot(.03, .05) / 2.);
+  near(mean.imagError, std::hypot(.04, .06) / 2.);
 }
 
 void station_initialization()
@@ -434,7 +532,7 @@ int main(int argc, char **argv)
     format_roundtrip(); invalid_format(); precision_and_comments(); coordinates();
     frequencies_and_distortion(); station_export(); masks_and_missing(); halfspace_and_selection_validation();
     resistivity_phase_contract();
-    response_detection(); response_import(); response_rms(); station_initialization();
+    response_detection(); response_import(); response_rms(); independent_errors(); tensor_errors(); station_initialization();
     if(argc == 2) {
       const auto output = encode(example(), receivers, "Specification example in local Cartesian model coordinates");
       std::ofstream(std::string(argv[1]) + ".data") << output.data_text;

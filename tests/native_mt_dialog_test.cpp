@@ -1,4 +1,7 @@
 #include "ui/dialogs/ExportNativeMTDialog.h"
+#include "ui/dialogs/ExportPreview.h"
+#include <QDir>
+#include <QFile>
 #include "ui/dialogs/SurveyCoordinatesDialog.h"
 #include "core/MTSurveyData.h"
 #include <boost/archive/binary_iarchive.hpp>
@@ -61,6 +64,70 @@ void check_receiver_origin(const std::string &path, const SurveyCoordinates &coo
   check(has_zone && count == 1, "Receiver file needs a UTM zone and exactly one commented origin line");
 }
 
+void export_files(SurveyExport::Format format)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "Cannot create export test directory");
+  const auto path = directory.filePath(format == SurveyExport::Format::Native ? "x.survey.data" : "x.survey.gofem");
+  const auto base = format == SurveyExport::Format::Native ? directory.filePath("x.survey") : path;
+  const auto receivers = base + ".recvs", frequencies = base + ".freqs", names = base + ".names.csv";
+  const auto read = [](const QString &path) {
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly), "Missing export output");
+    return file.readAll();
+  };
+  const auto write = [](const QString &path, const QByteArray &text) {
+    QFile file(path);
+    check(file.open(QIODevice::WriteOnly) && file.write(text) == text.size(), "Cannot create old export");
+  };
+  const auto refused = [](auto action) {
+    try { action(); } catch (const std::runtime_error &) { return true; }
+    return false;
+  };
+  const auto yes = [](const QStringList &) { return true; };
+  NativeMT::Export result;
+  result.data_text = "observations";
+  result.receiver_text = "receivers";
+  result.frequency_text = "frequencies";
+  write(path, "old observations");
+  bool confirmed = false;
+  check(!writeSurveyExport(path, result, format, [&](const QStringList &existing) {
+    confirmed = existing == QStringList{path};
+    return false;
+  }) && confirmed && read(path) == "old observations" && !QFile::exists(receivers),
+        "Cancellation overwrote a file or omitted the observation path from confirmation");
+
+  // A conflicting destination appears after staging. The first file must be
+  // restored and the newly published receiver file removed during rollback.
+  check(refused([&] {
+    writeSurveyExport(path, result, format, [&](const QStringList &) {
+      write(frequencies, "other export");
+      return true;
+    });
+  }), "Export silently replaced a file that appeared after staging");
+  check(read(path) == "old observations" && !QFile::exists(receivers) && read(frequencies) == "other export",
+        "Partial publication damaged an existing export");
+
+  result.name_mapping_text = "old,alias";
+  check(writeSurveyExport(path, result, format, yes), "Cannot publish valid export");
+  check(read(path) == "observations" && read(receivers) == "receivers" &&
+        read(frequencies) == "frequencies" && read(names) == "old,alias", "Wrong export companions");
+  result.data_text = "changed";
+  result.name_mapping_text.clear();
+  check(refused([&] { writeSurveyExport(path, result, format, yes); }) &&
+        read(path) == "observations" && read(names) == "old,alias", "Stale aliases were deleted or reused");
+
+  result.name_mapping_text = "new,alias";
+  check(writeSurveyExport(path, result, format, [&](const QStringList &files) {
+    return files == QStringList{path, receivers, frequencies, names};
+  }) && read(path) == "changed" && read(names) == "new,alias", "Replacement skipped companion confirmation");
+  if (format == SurveyExport::Format::Native)
+    check(refused([&] { writeSurveyExport(receivers, result, format, yes); }) &&
+          read(receivers) == "receivers", "Observation and companion path collision accepted");
+  check(QDir(directory.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).empty(),
+        "Left temporary export files behind");
+}
+
 void coordinate_checks(const QString &directory)
 {
   auto projection = SurveyCoordinates::calculate({{{0.,9.,10.}}}, 32, true, false);
@@ -97,7 +164,16 @@ void coordinate_checks(const QString &directory)
   survey.set_active_flag("S02", false);
   const auto output = (directory + "/legacy").toStdString();
   const double precise = 1.2345678901234567;
-  survey.write_gofem(output, {RealZxy}, {1./precise, .5, 1./3., .25});
+  const auto save = [&](const std::vector<double> &periods) {
+    NativeMT::Options options;
+    options.types = {RealZxy};
+    options.periods = periods;
+    const auto format = SurveyExport::Format::GoFEM;
+    const auto result = SurveyExport::prepare(survey, options, format);
+    check(writeSurveyExport(QString::fromStdString(output), result, format, [](const QStringList &) { return true; }),
+          "GoFEM export cancelled");
+  };
+  save({1./precise, .5, 1./3., .25});
   check_receiver_origin(output + ".recvs", SurveyCoordinates::suggested(survey.geographic_locations()));
   {
     std::ifstream coords(output + ".recvs");
@@ -116,7 +192,7 @@ void coordinate_checks(const QString &directory)
   survey.set_coordinates(SurveyCoordinates::calculate(survey.geographic_locations(), 32, true, true));
   const auto before = survey.get_stations_locations();
   check(survey.closest_station_name(before[0][0],before[0][1]) == "S01", "Map picking ignored projected coordinates");
-  survey.write_gofem(output, {RealZxy}, {.5});
+  save({.5});
   check_receiver_origin(output + ".recvs", survey.coordinates());
   {
     std::ifstream coords(output + ".recvs");
@@ -149,6 +225,8 @@ int main(int argc, char **argv)
   try {
     QTemporaryDir dir;
     check(dir.isValid(), "Cannot create temporary directory");
+    export_files(SurveyExport::Format::Native);
+    export_files(SurveyExport::Format::GoFEM);
     coordinate_checks(dir.path());
     // Optional existing project for checking the pre-coordinate archive layout.
     if(argc == 2) {

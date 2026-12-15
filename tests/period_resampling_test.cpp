@@ -1,5 +1,6 @@
 #include "ui/analysis/PeriodLayoutWindow.h"
 #include "core/MTMapData.h"
+#include "core/FitStatistics.h"
 #include <boost/archive/binary_iarchive.hpp>
 #include <boost/archive/binary_oarchive.hpp>
 #include <QApplication>
@@ -52,10 +53,11 @@ void runTest(const QString &directory)
   auto write = [&](const char *station, double frequency, double z, double imaginary, double error) {
     for(auto type: {RealZxx, ImagZxx, RealZyy, ImagZyy}) rows << Datum::convert_type_to_string(type) << ' ' << frequency << " PW " << station << " 0 " << error << '\n';
     rows << "RealZxy " << frequency << " PW " << station << ' ' << z << ' ' << error << '\n';
-    rows << "ImagZxy " << frequency << " PW " << station << ' ' << imaginary << ' ' << error << '\n';
+    rows << "ImagZxy " << frequency << " PW " << station << ' ' << imaginary << ' ' << 2.*error << '\n';
     rows << "RealZyx " << frequency << " PW " << station << ' ' << -z << ' ' << error << '\n';
     rows << "ImagZyx " << frequency << " PW " << station << ' ' << -2*z << ' ' << error << '\n';
-    for(auto type: {RealTzx, ImagTzx, RealTzy, ImagTzy}) rows << Datum::convert_type_to_string(type) << ' ' << frequency << " PW " << station << " 0 " << error << '\n';
+    for(auto type: {RealTzx, ImagTzx, RealTzy, ImagTzy})
+      rows << Datum::convert_type_to_string(type) << ' ' << frequency << " PW " << station << " 0 " << (type == ImagTzx ? 3.*error : error) << '\n';
   };
   write("A", 1., 1., 1., .1); write("A", .25, 3., 5., .3); write("A", .01, 8., 9., .5);
   write("B", .25, 2., 3., .2);
@@ -71,14 +73,31 @@ void runTest(const QString &directory)
   survey->get_station_data("B").set_position({{55.01, 9., 100.}});
   survey->get_station_data("C").set_position({{55.02, 9., 100.}});
   survey->get_station_data("D").set_position({{55.03, 9., 100.}});
+  const auto fit = FitStatistics::station(survey->get_station_data("A"), *survey);
+  check(fit.count == 36 && fit.squares == 0., "Station fit included derived curves or other stations");
+  check(fit.count == FitStatistics::compare(*survey, *survey).stations.at("A").count, "Fit engines differ");
+  // Version 4 saved the original scalar rows even when plotted errors were shared.
+  auto old = *survey;
+  auto &oldA = old.get_station_data("A");
+  oldA.set_data(.25, {ImagZxy, ImagTzx}, {5., 0.}, {.3, .3});
+  oldA.set_data_mask(RealZxx, .25, false);
+  std::stringstream legacy;
+  { boost::archive::binary_oarchive archive(legacy); boost::serialization::access::serialize(archive, old, 4); }
+  MTSurveyData recovered;
+  { boost::archive::binary_iarchive archive(legacy); boost::serialization::access::serialize(archive, recovered, 4); }
+  const auto &recoveredA = recovered.get_station_data("A");
+  checkNear(scalar(recoveredA, ImagZxy, 4., .6), 5.);
+  checkNear(scalar(recoveredA, ImagTzx, 4., .9), 0.);
+  check(!recoveredA.impedance_mask()[0][index(recoveredA, 4.)], "Recovering archived errors altered a mask");
   const std::vector<double> periods{.5, 1., 2., 4., 10., 100., 200.};
   auto output = resample(*survey, periods, {4., true});
   const auto &a = output->get_station_data("A");
-  checkNear(scalar(a, RealZxy, 2., .2), 2.); checkNear(scalar(a, ImagZxy, 2., .2), 3.);
+  checkNear(scalar(a, RealZxy, 2., .2), 2.); checkNear(scalar(a, ImagZxy, 2., .4), 3.);
   checkNear(scalar(a, PTxx, 2.), 2.); checkNear(scalar(a, PTyy, 2.), 1.5);
   checkNear(scalar(a, PhsZxy, 2.), std::atan2(3., 2.) * 180. / std::acos(-1.));
   checkNear(scalar(a, RhoZxy, 2.), 13. / (4e-7 * std::acos(-1.) * std::acos(-1.)));
-  checkNear(scalar(a, RealTzx, 2.), 0.);
+  checkNear(scalar(a, RealTzx, 2., .2), 0.);
+  checkNear(scalar(a, ImagTzx, 2., .6), 0.);
   checkNear(scalar(output->get_station_data("D"), RealZxy, 2., .2), 2.);
   checkNear(scalar(output->get_station_data("D"), RealTzx, 2., .7), 0.);
   check(status(*output, "D", 1, 2.) == Status::Interpolated && status(*output, "D", 4, 2.) == Status::Existing,
@@ -102,6 +121,9 @@ void runTest(const QString &directory)
         "Masked sample was replaced or bridged");
   auto copied = blocked->get_station_data("A"); copied.set_data_mask(RealZxy, .25, true);
   checkNear(scalar(copied, RealZxy, 4., .3), 3.); // Exact masked samples retain their original values/errors.
+  checkNear(scalar(copied, ImagZxy, 4., .6), 5.);
+  const auto nearMasked = resample(*survey, {std::nextafter(4., 5.)}, {100., false});
+  check(status(*nearMasked, "A", 1, 4.) == Status::Masked, "Roundoff bypassed a masked exact match");
   auto bridge = resample(*survey, {2., 4.}, {100., false});
   check(status(*bridge, "A", 1, 2.) == Status::Interpolated && status(*bridge, "A", 1, 4.) == Status::Masked,
         "Optional mask bridging changed exact masked samples");
@@ -117,6 +139,10 @@ void runTest(const QString &directory)
   originalA.set_data(.25, {RealTzx}, {0.}, {NAN});
   check(status(*resample(*survey, {2.}, {4., true}), "A", 4, 2.) == Status::InvalidError, "Invalid endpoint uncertainty accepted");
   originalA.set_data(.25, {RealTzx}, {0.}, {.3});
+  originalA.set_data(.25, {ImagTzx}, {0.}, {NAN});
+  check(status(*resample(*survey, {2.}, {4., true}), "A", 4, 2.) == Status::InvalidError,
+        "Invalid imaginary endpoint uncertainty accepted");
+  originalA.set_data(.25, {ImagTzx}, {0.}, {.9});
   survey->set_active_flag("B", false);
   auto disabled = resample(*survey, {4.}, {4., true});
   check(!disabled->is_active("B"), "Disabled station re-enabled");
@@ -126,7 +152,8 @@ void runTest(const QString &directory)
   { boost::archive::binary_oarchive archive(saved); archive << *output; }
   MTSurveyData restored;
   { boost::archive::binary_iarchive archive(saved); archive >> restored; }
-  checkNear(scalar(restored.get_station_data("A"), RealZxy, 2.), 2.);
+  checkNear(scalar(restored.get_station_data("A"), RealZxy, 2., .2), 2.);
+  checkNear(scalar(restored.get_station_data("A"), ImagZxy, 2., .4), 3.);
   checkNear(scalar(restored.resampling_source()->get_station_data("A"), RealZxy, 4.), 3.);
   check(restored.resampling_info().records.size() == output->resampling_info().records.size(), "Resampling audit lost on save/load");
   // Selected-station resampling powers import: preserve all existing station

@@ -129,7 +129,7 @@ private:
   void fitViewRange(int index);
   void updateActionAvailability();
   std::vector<QAction *> surveyActions;
-  void loadResponseFiles(const QStringList &files);
+  void loadResponseFiles(const QStringList &files, MTResponseData::Format format);
   void createResponsesList();
   void refreshAnalysisWindows();
   void rememberDirectory(const QString &path);

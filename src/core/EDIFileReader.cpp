@@ -78,6 +78,9 @@ EDIFileReader::EDIFileReader(const std::string &edi_file_name):
         if(spectrasect.spectra_data.empty()) throw std::runtime_error("No MT or spectral data in " + m_edi_file_name);
         calculate_data_from_spectra();
     }
+    // Both EDI representations supply a single variance for a complex component.
+    station_data.Z_imag_err = station_data.Z_err;
+    station_data.T_imag_err = station_data.T_err;
     station_data.calculate_apparent_resistivity();
     station_data.calculate_phase();
     station_data.calculate_phase_tensor();

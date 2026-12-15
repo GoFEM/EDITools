@@ -1,7 +1,7 @@
 #include "core/PeriodResampling.h"
 #include <algorithm>
 #include <cmath>
-#include <numeric>
+#include <iterator>
 #include <stdexcept>
 
 namespace {
@@ -11,7 +11,7 @@ bool same_period(double a, double b) { return std::abs(a - b) <= 32. * std::nume
 bool finite(std::complex<double> z) { return std::isfinite(z.real()) && std::isfinite(z.imag()); }
 bool valid_error(double e) { return std::isfinite(e) && e >= 0.; }
 struct Point {
-  double period, error;
+  double period, error, imagError;
   std::complex<double> value;
   bool enabled;
   unsigned index;
@@ -19,65 +19,113 @@ struct Point {
 };
 struct Value {
   std::complex<double> value{missing, missing};
-  double error = missing;
+  double error = missing, imagError = missing;
   Record record;
 };
-Value interpolate(const std::vector<Point> &points, double target, const Options &options)
+
+// Periods are sorted once per station. Only complete enabled samples can
+// bracket a target. Masked samples still matter for exact hits and barriers.
+struct Series {
+  std::vector<Point> points;
+  std::vector<unsigned> usable;
+  std::vector<double> masked;
+
+  void index() {
+    for(unsigned i = 0; i < points.size(); ++i) {
+      const auto &p = points[i];
+      if(!p.enabled) masked.push_back(p.period);
+      else if(finite(p.value)) usable.push_back(i);
+    }
+  }
+
+  std::vector<Point>::const_iterator first(double target) const {
+    return std::lower_bound(points.begin(), points.end(), target, [](const Point &p, double t) {
+      return p.period < t && !same_period(p.period, t);
+    });
+  }
+
+  bool tensor_masked(const Record &record, bool barriers) const {
+    const auto exact = std::lower_bound(masked.begin(), masked.end(), record.period, [](double p, double t) {
+      return p < t && !same_period(p, t);
+    });
+    if(exact != masked.end() && same_period(*exact, record.period)) return true;
+    if(!barriers) return false;
+    const auto it = std::lower_bound(masked.begin(), masked.end(), record.lower);
+    return it != masked.end() && *it <= record.upper;
+  }
+};
+
+Value interpolate(const Series &series, double target, const Options &options)
 {
   Value result;
   result.record.period = target;
-  for(const auto &p: points) if(same_period(p.period, target) && (!p.enabled || p.hasValue)) {
-    result.value = p.value; result.error = p.error;
-    result.record.lower = result.record.upper = p.period;
-    result.record.status = !p.enabled ? Status::Masked : (finite(p.value) ? Status::Existing : Status::Missing);
+  for(auto it = series.first(target); it != series.points.end() && same_period(it->period, target); ++it) {
+    if(it->enabled && !it->hasValue) continue;
+    result.value = it->value; result.error = it->error; result.imagError = it->imagError;
+    result.record.lower = result.record.upper = it->period;
+    result.record.status = !it->enabled ? Status::Masked : (finite(it->value) ? Status::Existing : Status::Missing);
     return result;
   }
-  const Point *left = nullptr, *right = nullptr;
-  bool hasData = false;
-  for(const auto &p: points) if(p.enabled && finite(p.value)) {
-    hasData = true;
-    if(p.period < target) left = &p;
-    else { right = &p; break; }
-  }
-  if(!left || !right) {
-    result.record.status = hasData ? Status::Outside : Status::Missing;
+  const auto &usable = series.usable;
+  const auto upper = std::lower_bound(usable.begin(), usable.end(), target, [&](unsigned i, double t) {
+    return series.points[i].period < t;
+  });
+  if(upper == usable.begin() || upper == usable.end()) {
+    result.record.status = usable.empty() ? Status::Missing : Status::Outside;
     return result;
   }
-  result.record.lower = left->period; result.record.upper = right->period;
-  if(options.maskedBarriers)
-    for(const auto &p: points) if(!p.enabled && p.period > left->period && p.period < right->period) {
+  const auto &left = series.points[*std::prev(upper)], &right = series.points[*upper];
+  result.record.lower = left.period; result.record.upper = right.period;
+  if(options.maskedBarriers) {
+    const auto mask = std::upper_bound(series.masked.begin(), series.masked.end(), left.period);
+    if(mask != series.masked.end() && *mask < right.period) {
       result.record.status = Status::Masked; return result;
     }
-  const double span = std::log(right->period) - std::log(left->period);
+  }
+  const double span = std::log(right.period) - std::log(left.period);
   if(span > std::log(options.maximumRatio) + 32. * std::numeric_limits<double>::epsilon()) {
     result.record.status = Status::Gap; return result;
   }
-  if(!valid_error(left->error) || !valid_error(right->error)) {
+  if(!valid_error(left.error) || !valid_error(right.error) ||
+     !valid_error(left.imagError) || !valid_error(right.imagError)) {
     result.record.status = Status::InvalidError; return result;
   }
-  const double weight = (std::log(target) - std::log(left->period)) / span;
-  result.value = (1. - weight) * left->value + weight * right->value;
-  result.error = (1. - weight) * left->error + weight * right->error;
-  result.record.status = finite(result.value) && valid_error(result.error) ? Status::Interpolated : Status::Missing;
+  const double weight = (std::log(target) - std::log(left.period)) / span;
+  result.value = (1. - weight) * left.value + weight * right.value;
+  result.error = (1. - weight) * left.error + weight * right.error;
+  result.imagError = (1. - weight) * left.imagError + weight * right.imagError;
+  result.record.status = finite(result.value) && valid_error(result.error) && valid_error(result.imagError)
+                       ? Status::Interpolated : Status::Missing;
   return result;
 }
 }
 
 // Keep access to the station's raw errors and masks here so exact samples can be copied losslessly.
 struct PeriodResamplingAccess {
-  static std::vector<Point> points(const MTStationData &s, unsigned c) {
-    std::vector<Point> result;
+  using Grid = std::vector<std::pair<double, unsigned>>;
+  static Grid grid(const MTStationData &s) {
+    Grid result;
+    result.reserve(s.freqs.size());
     for(unsigned i = 0; i < s.freqs.size(); ++i) {
       if(!std::isfinite(s.freqs[i]) || s.freqs[i] <= 0.) continue;
       const double period = 1. / s.freqs[i];
-      if(!std::isfinite(period) || period <= 0.) continue;
-      if(c < 4) result.push_back({period, s.Z_err_floor[c][i], s.Z[c][i], s.Z_mask[c][i], i,
-                                 std::isfinite(s.Z[c][i].real()) || std::isfinite(s.Z[c][i].imag())});
-      else if(c < 6) result.push_back({period, s.T_err_floor[c-4][i], s.T[c-4][i], s.T_mask[c-4][i], i,
-                                      std::isfinite(s.T[c-4][i].real()) || std::isfinite(s.T[c-4][i].imag())});
-      else result.push_back({period, s.PT_err[c-6][i], {s.PT[c-6][i], 0.}, s.PT_mask[c-6][i], i, std::isfinite(s.PT[c-6][i])});
+      if(std::isfinite(period) && period > 0.) result.emplace_back(period, i);
     }
-    std::sort(result.begin(), result.end(), [](const Point &a, const Point &b) { return a.period < b.period; });
+    std::sort(result.begin(), result.end());
+    return result;
+  }
+  static std::vector<Point> points(const MTStationData &s, unsigned c, const Grid &grid) {
+    std::vector<Point> result;
+    result.reserve(grid.size());
+    for(const auto &item: grid) {
+      const auto period = item.first;
+      const auto i = item.second;
+      if(c < 4) result.push_back({period, s.Z_err_floor[c][i], s.Z_imag_err_floor[c][i], s.Z[c][i], s.Z_mask[c][i], i,
+                                 std::isfinite(s.Z[c][i].real()) || std::isfinite(s.Z[c][i].imag())});
+      else if(c < 6) result.push_back({period, s.T_err_floor[c-4][i], s.T_imag_err_floor[c-4][i], s.T[c-4][i], s.T_mask[c-4][i], i,
+                                      std::isfinite(s.T[c-4][i].real()) || std::isfinite(s.T[c-4][i].imag())});
+      else result.push_back({period, s.PT_err[c-6][i], 0., {s.PT[c-6][i], 0.}, s.PT_mask[c-6][i], i, std::isfinite(s.PT[c-6][i])});
+    }
     return result;
   }
   static void copy_sample(MTStationData &out, unsigned to, const MTStationData &in, unsigned from,
@@ -88,6 +136,8 @@ struct PeriodResamplingAccess {
         preserve = !in.Z_mask[c][from] || std::isfinite(in.Z[c][from].real()) || std::isfinite(in.Z[c][from].imag());
         if(preserve) {
           out.Z[c][to] = in.Z[c][from]; out.Z_err[c][to] = in.Z_err[c][from];
+          out.Z_imag_err[c][to] = in.Z_imag_err[c][from];
+          out.Z_imag_err_floor[c][to] = in.Z_imag_err_floor[c][from];
           out.Z_err_floor[c][to] = in.Z_err_floor[c][from]; out.Z_mask[c][to] = in.Z_mask[c][from];
         }
         if(!in.Z_mask[c][from] || std::isfinite(in.Rho[c][from])) {
@@ -101,6 +151,8 @@ struct PeriodResamplingAccess {
         preserve = !in.T_mask[k][from] || std::isfinite(in.T[k][from].real()) || std::isfinite(in.T[k][from].imag());
         if(preserve) {
           out.T[k][to] = in.T[k][from]; out.T_err[k][to] = in.T_err[k][from];
+          out.T_imag_err[k][to] = in.T_imag_err[k][from];
+          out.T_imag_err_floor[k][to] = in.T_imag_err_floor[k][from];
           out.T_err_floor[k][to] = in.T_err_floor[k][from]; out.T_mask[k][to] = in.T_mask[k][from];
         }
       } else {
@@ -135,12 +187,13 @@ struct PeriodResamplingAccess {
     for(auto &entry: result->m_stations_data) {
       if(!selection.empty() && !selection.count(entry.first)) continue;
       const auto &input = source.get_station_data(entry.first);
-      std::array<std::vector<Point>, 10> series;
+      const auto periods = grid(input);
+      std::array<Series, 10> series;
       bool hasImpedance = false;
       for(unsigned c = 0; c < 10; ++c) {
-        series[c] = points(input, c);
-        if(c < 4) for(const auto &p: series[c])
-          hasImpedance |= std::isfinite(p.value.real()) || std::isfinite(p.value.imag());
+        series[c].points = points(input, c, periods);
+        series[c].index();
+        if(c < 4) for(const auto &p: series[c].points) hasImpedance |= p.hasValue;
       }
       MTStationData output;
       output.set_size(frequencies.size(), true); output.set_frequencies(frequencies);
@@ -150,15 +203,21 @@ struct PeriodResamplingAccess {
       for(unsigned f = 0; f < output.freqs.size(); ++f) {
         const double target = 1. / output.freqs[f];
         for(unsigned c = 0; c < 10; ++c) {
-          auto &v = values[f][c]; v = interpolate(series[c], target, options);
+          auto &v = values[f][c];
+          if(c >= 6 && hasImpedance) v.record.period = target;
+          else v = interpolate(series[c], target, options);
           v.record.station = entry.first; v.record.component = c;
           const bool enabled = available(v.record.status);
           if(c < 4) {
             output.Z[c][f] = enabled ? v.value : std::complex<double>(missing, missing);
-            output.Z_err[c][f] = output.Z_err_floor[c][f] = v.error; output.Z_mask[c][f] = enabled;
+            output.Z_err[c][f] = output.Z_err_floor[c][f] = v.error;
+            output.Z_imag_err[c][f] = output.Z_imag_err_floor[c][f] = v.imagError;
+            output.Z_mask[c][f] = enabled;
           } else if(c < 6) {
             output.T[c-4][f] = enabled ? v.value : std::complex<double>(missing, missing);
-            output.T_err[c-4][f] = output.T_err_floor[c-4][f] = v.error; output.T_mask[c-4][f] = enabled;
+            output.T_err[c-4][f] = output.T_err_floor[c-4][f] = v.error;
+            output.T_imag_err[c-4][f] = output.T_imag_err_floor[c-4][f] = v.imagError;
+            output.T_mask[c-4][f] = enabled;
           }
         }
       }
@@ -177,9 +236,7 @@ struct PeriodResamplingAccess {
               record.upper = std::max(record.upper, v[z].record.upper);
             }
             // Tensor masks are independent of impedance masks and must survive derivation.
-            for(const auto &p: series[c]) if(!p.enabled &&
-                (same_period(p.period, target) || (options.maskedBarriers && p.period >= record.lower && p.period <= record.upper)))
-              record.status = Status::Masked;
+            if(series[c].tensor_masked(record, options.maskedBarriers)) record.status = Status::Masked;
             const double a = output.Z[0][f].real(), b = output.Z[1][f].real();
             const double cc = output.Z[2][f].real(), d = output.Z[3][f].real();
             const double scale = std::max({std::abs(a), std::abs(b), std::abs(cc), std::abs(d)});
@@ -196,10 +253,9 @@ struct PeriodResamplingAccess {
             output.Z_mask[c-6][f] = true;
           }
         }
-        for(const auto &p: series[0]) if(same_period(p.period, target)) {
-          copy_sample(output, f, input, p.index, v);
-          break;
-        }
+        const auto exact = series[0].first(target);
+        if(exact != series[0].points.end() && same_period(exact->period, target))
+          copy_sample(output, f, input, exact->index, v);
         for(const auto &item: v) info.records.push_back(item.record);
       }
       entry.second = std::move(output);
@@ -250,7 +306,7 @@ std::vector<double> logarithmic_grid(double minimum, double maximum, unsigned po
 std::vector<Sample> layout(const MTStationData &station, unsigned c) {
   component_name(c);
   std::vector<Sample> result;
-  for(const auto &p: PeriodResamplingAccess::points(station, c))
+  for(const auto &p: PeriodResamplingAccess::points(station, c, PeriodResamplingAccess::grid(station)))
     result.push_back({p.period, !station.active() || !p.enabled ? Status::Masked : (finite(p.value) ? Status::Existing : Status::Missing)});
   return result;
 }

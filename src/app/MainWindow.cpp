@@ -759,9 +759,9 @@ void MainWindow::updatePlots(bool rescaleAxes)
         for(auto &ph: plotHandlers)
           ph->set_predicted_data(resp_data);
 
-        const double rms = data.rms(resp_data);
-        ui->label->setText(std::isfinite(rms) ? tr("RMS = %1").arg(rms) :
-                                             tr("RMS: no matching data"));
+        const auto fit = FitStatistics::station(data, survey);
+        ui->label->setText(fit.count ? tr("nRMS %1  ·  Matched values %2").arg(fit.rms(), 0, 'g', 5).arg(fit.count)
+                                    : tr("nRMS · no matching data"));
       }
       else
         ui->label->setText(tr("No response for this station"));
@@ -1122,12 +1122,18 @@ void MainWindow::on_actionPlot_axis_ranges_triggered()
 
 void MainWindow::on_actionLoad_responses_triggered()
 {
-  loadResponseFiles(QFileDialog::getOpenFileNames(
-    this, tr("Open computed responses"), lastDirectory,
-    tr("Response files (*.txt *.data *.dat *.gofem);;All files (*)")));
+  const auto detect = tr("Auto-detect responses (*.txt *.data *.dat *.gofem)");
+  const auto gofem = tr("GoFEM responses (*)");
+  const auto native = tr("Native MT responses (*)");
+  QString selected = detect;
+  const auto files = QFileDialog::getOpenFileNames(this, tr("Open computed responses"), lastDirectory,
+    QStringList{detect, gofem, native, tr("Auto-detect all files (*)")}.join(";;"), &selected);
+  const auto format = selected == gofem ? MTResponseData::Format::GoFEM :
+                      selected == native ? MTResponseData::Format::Native : MTResponseData::Format::Auto;
+  loadResponseFiles(files, format);
 }
 
-void MainWindow::loadResponseFiles(const QStringList &files)
+void MainWindow::loadResponseFiles(const QStringList &files, MTResponseData::Format format)
 {
   if(files.isEmpty()) return;
   rememberDirectory(files.front());
@@ -1141,7 +1147,7 @@ void MainWindow::loadResponseFiles(const QStringList &files)
       const QString path = QFileInfo(file).absoluteFilePath();
       try {
         MTSurveyData responses;
-        responses.load_responses(path.toStdString());
+        responses.load_responses(path.toStdString(), format);
         mtResponses[path.toStdString()] = std::move(responses);
 
         QListWidgetItem *item = nullptr;

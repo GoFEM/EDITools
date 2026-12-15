@@ -10,7 +10,7 @@ const char *name(Quantity quantity);
 struct Sample {
   double period = 0.;
   std::complex<double> impedance{NAN, NAN}; // SI E/H; YX is sign-reversed.
-  double error = NAN; // One-standard-deviation error in either complex part.
+  double error = NAN, imagError = NAN; // Real and imaginary standard errors.
   double rhoError = NAN, phaseError = NAN; // Main-data propagated errors: Ω m and degrees.
   bool usable() const;
   double resistivity() const;

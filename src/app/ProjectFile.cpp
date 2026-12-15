@@ -12,7 +12,7 @@
 namespace ProjectFile {
 namespace {
 constexpr std::uint32_t magic = 0x45444954; // EDIT
-constexpr std::uint32_t currentVersion = 10;
+constexpr std::uint32_t currentVersion = 11;
 
 // Keep the original field order and Boost object boundaries for each .mtd version.
 struct PlotArchive {
@@ -44,6 +44,15 @@ struct PlotArchive {
     }
   }
 };
+}
+
+QByteArray plotState(PlotOptions plots) {
+  std::ostringstream bytes(std::ios::binary);
+  {
+    boost::archive::binary_oarchive archive(bytes);
+    archive << PlotArchive{plots, currentVersion};
+  }
+  return QByteArray::fromStdString(bytes.str());
 }
 
 Contents load(const QString &path) {

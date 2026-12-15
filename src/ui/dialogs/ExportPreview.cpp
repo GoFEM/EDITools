@@ -7,7 +7,10 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
-#include <QSaveFile>
+#include <QTemporaryDir>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -162,45 +165,110 @@ bool ExportPreview::update(const MTSurveyData &survey, const NativeMT::Options &
     return false;
   }
 }
+bool writeSurveyExport(const QString &path, const NativeMT::Export &result, SurveyExport::Format format,
+                       const std::function<bool(const QStringList &)> &confirmReplace) {
+  const QFileInfo info(path);
+  const auto base = format == SurveyExport::Format::Native
+                        ? info.dir().absoluteFilePath(info.completeBaseName())
+                        : info.absoluteFilePath();
+  const auto mapping = base + ".names.csv";
+  const auto checkMapping = [&] {
+    const QFileInfo file(mapping);
+    if (result.name_mapping_text.empty() && (file.exists() || file.isSymLink()))
+      throw std::runtime_error("This export has no aliases. Move the old name mapping or choose a new "
+                               "observation filename before exporting: " + mapping.toStdString());
+  };
+  checkMapping();
+
+  struct Output {
+    QString path, staged, backup;
+    bool existed;
+    qint64 size;
+    QDateTime modified;
+    bool backedUp = false, published = false;
+  };
+  QTemporaryDir staging(info.dir().absoluteFilePath(".editools-export-XXXXXX"));
+  if (!staging.isValid())
+    throw std::runtime_error("Cannot stage export: " + staging.errorString().toStdString());
+  std::vector<Output> files;
+  QStringList existing;
+  const auto stage = [&](const QString &target, const std::string &text) {
+    for (const auto &other : files)
+      if (other.path.compare(target, Qt::CaseInsensitive) == 0)
+        throw std::runtime_error("Observation filename conflicts with its companion files.");
+    const QFileInfo original(target);
+    if (original.isSymLink() || (original.exists() && (!original.isFile() || !original.isWritable())))
+      throw std::runtime_error("Cannot replace this export destination: " + target.toStdString());
+    if (original.exists())
+      existing << target;
+    const auto index = QString::number(files.size());
+    QFile file(staging.filePath(index + ".new"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+        file.write(text.data(), qint64(text.size())) != qint64(text.size()) || !file.flush() ||
+        (original.exists() && !file.setPermissions(original.permissions())))
+      throw std::runtime_error("Cannot stage export: " + file.errorString().toStdString());
+    files.push_back({target, file.fileName(), staging.filePath(index + ".old"),
+                     original.exists(), original.size(), original.lastModified()});
+  };
+  stage(info.absoluteFilePath(), result.data_text);
+  stage(base + ".recvs", result.receiver_text);
+  stage(base + ".freqs", result.frequency_text);
+  if (!result.name_mapping_text.empty())
+    stage(mapping, result.name_mapping_text);
+  if (!existing.isEmpty() && !confirmReplace(existing))
+    return false;
+
+  // Stage and back up on the destination filesystem. A file that appeared or
+  // changed during the confirmation prompt is never an approved replacement.
+  try {
+    checkMapping();
+    for (auto &file : files) {
+      const QFileInfo target(file.path);
+      if (target.isSymLink() || target.exists() != file.existed ||
+          (file.existed && (!target.isFile() || target.size() != file.size ||
+                            target.lastModified() != file.modified)))
+        throw std::runtime_error("Export destination changed: " + file.path.toStdString());
+      if (file.existed) {
+        if (!QFile::rename(file.path, file.backup))
+          throw std::runtime_error("Cannot back up " + file.path.toStdString());
+        file.backedUp = true;
+      }
+      if (!QFile::rename(file.staged, file.path))
+        throw std::runtime_error("Cannot publish " + file.path.toStdString());
+      file.published = true;
+    }
+  } catch (...) {
+    bool restored = true;
+    for (auto file = files.rbegin(); file != files.rend(); ++file) {
+      if (file->published && !QFile::rename(file->path, file->staged))
+        restored = false;
+      if (file->backedUp && !QFile::rename(file->backup, file->path))
+        restored = false;
+    }
+    if (!restored) {
+      staging.setAutoRemove(false);
+      throw std::runtime_error("Export failed and some files could not be restored. Recovery files kept in " +
+                               staging.path().toStdString());
+    }
+    throw;
+  }
+  return true;
+}
+
 QString saveSurveyExport(QWidget *parent, const NativeMT::Export &result, SurveyExport::Format format,
                          const QString &directory) {
   QString path = QFileDialog::getSaveFileName(
       parent, QObject::tr("Export observations"), directory,
       format == SurveyExport::Format::Native ? QObject::tr("MT observations (*.data);;All files (*)")
-                                             : QObject::tr("GoFEM observations (*.gofem);;All files (*)"));
+                                             : QObject::tr("GoFEM observations (*.gofem);;All files (*)"),
+      nullptr, QFileDialog::DontConfirmOverwrite);
   if (path.isEmpty())
     return {};
   if (QFileInfo(path).suffix().isEmpty())
     path += format == SurveyExport::Format::Native ? ".data" : ".gofem";
-  const QFileInfo info(path);
-  const QString base =
-      format == SurveyExport::Format::Native ? info.absolutePath() + "/" + info.completeBaseName() : path;
-  std::vector<QString> paths{path, base + ".recvs", base + ".freqs"};
-  std::vector<std::string> texts{result.data_text, result.receiver_text, result.frequency_text};
-  if(!result.name_mapping_text.empty()) {
-    paths.push_back(base + ".names.csv");
-    texts.push_back(result.name_mapping_text);
-  }
-  if (std::set<QString>(paths.begin(), paths.end()).size() != paths.size())
-    throw std::runtime_error("Observation filename conflicts with its companion files.");
-  QStringList existing;
-  for (unsigned i = 1; i < paths.size(); ++i)
-    if (QFileInfo::exists(paths[i]))
-      existing << paths[i];
-  if (!existing.empty() && QMessageBox::question(parent, QObject::tr("Replace companion files?"),
-                                                 existing.join("\n")) != QMessageBox::Yes)
-    return {};
-  std::vector<std::unique_ptr<QSaveFile>> files(paths.size());
-  for (unsigned i = 0; i < paths.size(); ++i) {
-    files[i].reset(new QSaveFile(paths[i]));
-    if (!files[i]->open(QIODevice::WriteOnly) ||
-        files[i]->write(texts[i].data(), qint64(texts[i].size())) != qint64(texts[i].size()))
-      throw std::runtime_error("Cannot stage export: " + files[i]->errorString().toStdString());
-  }
-  for (auto &file : files)
-    if (!file->commit())
-      throw std::runtime_error(
-          "Cannot finalize export; some files may have been replaced. Retry the complete export. " +
-          file->errorString().toStdString());
-  return path;
+  const bool saved = writeSurveyExport(path, result, format, [parent](const QStringList &existing) {
+    return QMessageBox::question(parent, QObject::tr("Replace export files?"), existing.join('\n'),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+  });
+  return saved ? path : QString{};
 }

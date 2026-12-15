@@ -8,7 +8,7 @@ bool same(double a,double b) { return a==b || (std::isnan(a) && std::isnan(b)); 
 bool same(const std::vector<ImpedanceAnalysis::Sample> &a,const std::vector<ImpedanceAnalysis::Sample> &b) {
   if(a.size()!=b.size()) return false;
   for(unsigned i=0;i<a.size();++i)
-    if(!same(a[i].period,b[i].period) || !same(a[i].error,b[i].error) ||
+    if(!same(a[i].period,b[i].period) || !same(a[i].error,b[i].error) || !same(a[i].imagError,b[i].imagError) ||
        !same(a[i].rhoError,b[i].rhoError) || !same(a[i].phaseError,b[i].phaseError) ||
        !same(a[i].impedance.real(),b[i].impedance.real()) || !same(a[i].impedance.imag(),b[i].impedance.imag())) return false;
   return true;

@@ -22,6 +22,7 @@ struct Result {
   std::size_t available = 0;
 };
 std::string component_name(RealDataType type);
-Result compare(const MTSurveyData &observed, const MTSurveyData &response, ErrorSource errors);
+Result compare(const MTSurveyData &observed, const MTSurveyData &response, ErrorSource errors = ErrorSource::Response);
+Bin station(const MTStationData &observed, const MTSurveyData &response, ErrorSource errors = ErrorSource::Response);
 }
 #endif
