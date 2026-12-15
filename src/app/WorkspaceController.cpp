@@ -17,6 +17,8 @@
 #include "ui_MainWindow.h"
 #include <QAbstractButton>
 #include <QFileDialog>
+#include <QHeaderView>
+#include <QStyle>
 #include <QJsonArray>
 #include <QMessageBox>
 #include <QRegularExpression>
@@ -50,6 +52,13 @@ WorkspaceController::WorkspaceController(MainWindow &window) : host(window), ui(
   ui->splitter_5->setStretchFactor(0, 0);
   ui->splitter_5->setStretchFactor(1, 1);
   ui->splitter_5->setCollapsible(0, false);
+  // Reserve the initial table width only once. The splitter stays draggable,
+  // and a saved project's splitter position takes precedence on restore.
+  const auto margins = ui->stationsPanel->layout()->contentsMargins();
+  const int panelWidth = ui->stationList->header()->length() + 2 * ui->stationList->frameWidth() +
+                         margins.left() + margins.right() +
+                         ui->stationList->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+  ui->splitter_5->setSizes({panelWidth, qMax(1, host.width() - panelWidth)});
   workspaces->addView(host.tfView, "tf", tr("TF view"), "tf");
   connect(workspaces, &QTabWidget::currentChanged, this, [this] { activateWorkspace(); });
   connect(workspaces, &WorkspaceTabs::closing, this, [this](QWidget *view) {

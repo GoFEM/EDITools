@@ -13,11 +13,15 @@ StationNavigator::StationNavigator(QTreeWidget *table) : table(table)
   table->setAlternatingRowColors(true);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->header()->setSectionResizeMode(QHeaderView::Interactive);
-  table->setColumnWidth(0, 150);
-  table->setColumnWidth(1, 80);
-  table->setColumnWidth(2, 115);
-  table->setColumnWidth(3, 115);
   table->sortByColumn(0, Qt::AscendingOrder);
+  // Start with room for both coordinate fields. Keep the header interactive
+  // so long station identifiers can still be given more space.
+  const int coordinateWidth = table->fontMetrics().horizontalAdvance("-9999999.9") + 16;
+  for(int column = 0; column < 4; ++column) {
+    const int labelWidth = table->header()->sectionSizeHint(column);
+    const int contentWidth = column == 0 ? 108 : column == 1 ? 76 : coordinateWidth;
+    table->setColumnWidth(column, qMax(contentWidth, labelWidth));
+  }
 }
 
 QString StationNavigator::current() const

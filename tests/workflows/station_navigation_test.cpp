@@ -17,6 +17,11 @@ void station_selection_edits(const QString &directory)
   MainWindow window;
   file_action(window, "actionLoad_project", {project});
   auto *list = widget<QTreeWidget>(window, "stationList");
+  window.showNormal();
+  window.resize(1400, 900);
+  QApplication::processEvents();
+  check(list->columnViewportPosition(3) + list->columnWidth(3) <= list->viewport()->width(),
+        "The default station panel clips the last coordinate column");
   auto *remove = widget<QAction>(window, "actionDelete_stations");
   auto *undo = widget<QAction>(window, "actionUndo");
   auto *redo = widget<QAction>(window, "actionRedo");
