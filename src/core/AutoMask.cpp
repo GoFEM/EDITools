@@ -1,29 +1,54 @@
 #include "core/AutoMask.h"
 #include "core/MTSurveyData.h"
-#include "core/PhaseStatistics.h"
+#include "core/AutoMaskSeries.h"
+#include "core/AutoMaskSpatial.h"
+#include "core/AutoMaskPeriod.h"
 #include "core/SurveyGeometry.h"
 #include <algorithm>
-#include <sstream>
 
 namespace AutoMask {
+Options preset(Preset value) {
+  Options options;
+  if(value == Preset::Conservative) {
+    options.threshold = {{4., 4., 4., 1.25, 4.}};
+    options.highConfidence = 82;
+  } else if(value == Preset::Aggressive) {
+    options.threshold = {{2.5, 2.5, 2.5, .75, 2.5}};
+    options.highConfidence = 55;
+  }
+  return options;
+}
+
+Preset matchingPreset(const Options &options) {
+  for(auto value : {Preset::Conservative, Preset::Balanced, Preset::Aggressive}) {
+    const auto p = preset(value);
+    if(p.threshold == options.threshold && p.highConfidence == options.highConfidence &&
+       p.minimumFlags == options.minimumFlags && p.multiscale == options.multiscale &&
+       p.empiricalScatter == options.empiricalScatter) return value;
+  }
+  return Preset::Custom;
+}
+
+const char *presetName(Preset value) {
+  switch(value) {
+    case Preset::Conservative: return "Conservative";
+    case Preset::Balanced: return "Balanced";
+    case Preset::Aggressive: return "Aggressive";
+    default: return "Custom";
+  }
+}
+
+const char *confidenceName(Confidence value) {
+  switch(value) {
+    case Confidence::High: return "High";
+    case Confidence::Suspicious: return "Suspicious";
+    case Confidence::LikelyGeological: return "Likely geological";
+    default: return "Clear";
+  }
+}
+
 namespace {
-struct Sample {
-  double period, frequency;
-  std::array<double, 2> value{{NAN, NAN}}, errors{{NAN, NAN}};
-};
-using Curve = std::vector<Sample>;
-bool error(double e) { return std::isfinite(e) && e > 0.; }
-bool channelValid(const Sample &s, unsigned channel) { return std::isfinite(s.value[channel]) && error(s.errors[channel]); }
-double median(std::vector<double> values) {
-  std::sort(values.begin(), values.end()); const auto n = values.size();
-  return n % 2 ? values[n/2] : .5*values[n/2-1] + .5*values[n/2];
-}
-double spread(const std::vector<double> &values) {
-  const double centre = median(values); std::vector<double> residuals;
-  for(double value : values) residuals.push_back(std::abs(value - centre));
-  return 1.4826 * median(residuals);
-}
-std::string number(double value) { std::ostringstream out; out.precision(4); out << value; return out.str(); }
+using namespace detail;
 Curve samples(const MTStationData &station, unsigned c) {
   const RealDataType first[]{RhoZxy, RhoZyx, RealTzx, RealTzy}, second[]{PhsZxy, PhsZyx, ImagTzx, ImagTzy}; Curve result;
   for(unsigned i = 0; i < station.frequencies().size(); ++i) {
@@ -38,77 +63,132 @@ Curve samples(const MTStationData &station, unsigned c) {
   std::sort(result.begin(), result.end(), [](const Sample &a, const Sample &b) { return a.period < b.period; });
   return result;
 }
-const Sample *match(const Curve &curve, double period, double tolerance) {
-  const auto first = std::lower_bound(curve.begin(), curve.end(), period/(1.+tolerance),
-                                    [](const Sample &s, double p) { return s.period < p; });
-  if(first == curve.end() || first->period > period*(1.+tolerance)) return nullptr;
-  const auto next = std::next(first);
-  return next != curve.end() && next->period <= period*(1.+tolerance) ? nullptr : &*first;
-}
-// Leave the tested point out of a robust local linear trend in log period.
-// Four reference samples, two on each side, avoid endpoint extrapolation.
-double trendScore(const Curve &curve, unsigned i, bool phase, bool tipper) {
-  std::vector<double> x, y, errors;
-  const auto &target = curve[i];
-  const auto valid = [phase, tipper](const Sample &s) {
-    if(tipper) return channelValid(s, phase);
-    return phase ? channelValid(s, 1) : std::isfinite(s.value[0]) && s.value[0] > 0. && error(s.errors[0]) && error(s.errors[0]/s.value[0]);
+struct RhoResidual {
+  double score = NAN;
+  unsigned runLength = 0;
+};
+
+std::vector<RhoResidual> rhoResiduals(const Curve &curve, const ImpedanceAnalysis::RhoPlusResult &fit,
+                                      const Options &options) {
+  // The fit omits masked and unusable samples. Match back to the full sorted
+  // period grid so neither of those gaps can join separate runs.
+  std::vector<RhoResidual> result(curve.size());
+  std::size_t j = 0;
+  for(std::size_t i = 0; i < curve.size(); ++i) {
+    while(j < fit.observed.size() && fit.observed[j].period < curve[i].period) ++j;
+    if(j < fit.observed.size() && fit.observed[j].period == curve[i].period)
+      result[i].score = std::max(std::abs(fit.rhoResidual[j]), std::abs(fit.phaseResidual[j]));
+  }
+  const auto flagged = [&](std::size_t i) {
+    return std::isfinite(result[i].score) && result[i].score > options.threshold[0];
   };
-  if(!valid(target)) return NAN;
-  for(unsigned j : {i-2, i-1, i+1, i+2}) {
-    const auto &s = curve[j]; if(!valid(s)) return NAN;
-    x.push_back(std::log(s.period/target.period));
-    y.push_back(tipper ? s.value[phase] : phase ? s.value[1] : std::log(s.value[0]));
-    errors.push_back(tipper ? s.errors[phase] : phase ? s.errors[1] : s.errors[0]/s.value[0]);
+  for(std::size_t i = 0; i < curve.size();) {
+    if(!flagged(i)) { ++i; continue; }
+    const auto first = i++;
+    while(i < curve.size() && flagged(i) && adjacent(curve[i-1], curve[i], options.maximumGapRatio)) ++i;
+    for(auto k = first; k < i; ++k) result[k].runLength = i - first;
   }
-  if(phase && !tipper) for(unsigned j = 1; j < y.size(); ++j) y[j] = y[j-1] + std::remainder(y[j]-y[j-1], 360.);
-  std::vector<double> slopes, intercepts;
-  for(unsigned a = 0; a < x.size(); ++a) for(unsigned b = a+1; b < x.size(); ++b)
-    slopes.push_back((y[b]-y[a])/(x[b]-x[a]));
-  const double slope = median(slopes);
-  for(unsigned j = 0; j < x.size(); ++j) intercepts.push_back(y[j]-slope*x[j]);
-  const double predicted = median(intercepts);
-  const double residual = tipper ? std::abs(target.value[phase]-predicted) : phase ? PhaseStatistics::separation(target.value[1], predicted) : std::abs(std::log(target.value[0])-predicted);
-  const double uncertainty = std::hypot(tipper ? target.errors[phase] : phase ? target.errors[1] : target.errors[0]/target.value[0],
-                                      std::hypot(median(errors), spread(intercepts)));
-  return residual / uncertainty;
+  return result;
 }
-void periodTest(Point &point, const Curve &curve, unsigned i, const Options &options, bool tipper) {
-  point.details[1] = "Needs two usable periods on each side; no masked gaps or extrapolation.";
-  if(i < 2 || i+2 >= curve.size()) return;
-  for(unsigned j = i-2; j < i+2; ++j) {
-    const double ratio = curve[j+1].period/curve[j].period;
-    if(ratio <= 1.+1e-12 || ratio > options.maximumGapRatio) {
-      point.details[1] = "Ambiguous periods or a bounding gap exceeds the limit."; return;
-    }
-  }
-  const double rho = trendScore(curve, i, false, tipper), phase = trendScore(curve, i, true, tipper);
-  if(std::isfinite(rho)) point.scores[1] = rho;
-  if(std::isfinite(phase)) point.scores[1] = std::isfinite(point.scores[1]) ? std::max(point.scores[1], phase) : phase;
-  if(std::isfinite(point.scores[1])) point.details[1] = std::string("Leave-one-out trend: ") + (tipper ? "real " : "log-rho ") + number(rho) + (tipper ? " sigma; imaginary " : " sigma; phase ") + number(phase) + " sigma. Four reference periods.";
-}
+
 // Poor precision is distinct from a large normalized residual: a noisy datum
 // can agree with almost any model when its propagated uncertainty is large.
-void uncertaintyTest(Point &point, const Sample &sample, const Options &options, bool tipper) {
+double errorRatio(const Sample &sample, unsigned k, const Options &options, bool tipper) {
+  if(!channelValid(sample, k)) return NAN;
+  if(tipper) return sample.errors[k] / options.maximumTipperError;
+  if(k == 1) return sample.errors[1] / options.maximumPhaseError;
+  return (sample.errors[0] / sample.value[0]) / options.maximumRelativeRhoError;
+}
+
+bool uncertaintyTest(Point &point, const Curve &curve, unsigned i, const Options &options, bool tipper) {
+  const auto &s = curve[i];
+  unsigned strongest = 0;
+  for(unsigned k = 0; k < 2; ++k) {
+    const double ratio = errorRatio(s, k, options, tipper);
+    if(std::isfinite(ratio) && (!std::isfinite(point.scores[3]) || ratio > point.scores[3])) {
+      point.scores[3] = ratio;
+      strongest = k;
+    }
+  }
   if(tipper) {
-    for(unsigned k = 0; k < 2; ++k) if(std::isfinite(sample.value[k]) && error(sample.errors[k]))
-      point.scores[3] = std::isfinite(point.scores[3]) ? std::max(point.scores[3], sample.errors[k]/options.maximumTipperError) : sample.errors[k]/options.maximumTipperError;
-    point.details[3] = "Tipper errors: real " + number(sample.errors[0]) + "; imaginary " + number(sample.errors[1]) +
-      ". Absolute limit " + number(options.maximumTipperError*options.threshold[3]) + ". No division by amplitude: zero tippers are valid.";
+    point.details[3] = "Real error " + number(s.errors[0]) + ", imaginary error " + number(s.errors[1]) +
+      ". Absolute limit " + number(options.maximumTipperError*options.threshold[3]) + ". Zero tippers are valid.";
+  } else {
+    const double relative = errorRatio(s, 0, options, false) * options.maximumRelativeRhoError;
+    point.details[3] = "Resistivity error " + (std::isfinite(relative) ? number(100.*relative) + "%" : "unavailable") +
+      ", phase error " + (channelValid(s, 1) ? number(s.errors[1]) + " degrees" : "unavailable") +
+      ". Limits are " + number(100.*options.maximumRelativeRhoError*options.threshold[3]) + "% and " +
+      number(options.maximumPhaseError*options.threshold[3]) + " degrees.";
+  }
+  if(!(point.scores[3] > options.threshold[3])) return false;
+  // Look for three consecutive exceedances in the same channel, including
+  // the tested period. Do not propagate evidence to a below-limit sample.
+  const auto high = [&](unsigned j) {
+    const double ratio = errorRatio(curve[j], strongest, options, tipper);
+    return std::isfinite(ratio) && ratio > options.threshold[3];
+  };
+  unsigned first = i, last = i;
+  while(first && i-first < 2 && adjacent(curve[first-1], curve[first], options.maximumGapRatio) && high(first-1)) --first;
+  while(last+1 < curve.size() && last-first < 2 && adjacent(curve[last], curve[last+1], options.maximumGapRatio) && high(last+1)) ++last;
+  if(last-first < 2) return false;
+  point.details[3] += " The same error exceeds its limit for at least three consecutive periods.";
+  return true;
+}
+
+// This is an ordinal decision rule, not a probability. The period, spatial,
+// Rho+ and band tests all depend on the same response. Use the strongest
+// deviation and a bounded bonus for corroboration, never their sum.
+void classify(Point &p, const Options &options, bool sustainedError, bool elevatedBandErrors) {
+  if(!p.votes()) {
+    if(p.spatialUnsupported || (p.flagged[0] && !p.spatialContext)) {
+      p.confidence = Confidence::Suspicious;
+      p.reason = p.spatialUnsupported ? "Insufficient matched periods for a local spatial trend."
+                                      : "Rho+ misfit without an eligible supporting check.";
+    } else if(p.spatialContext) {
+      p.confidence = Confidence::LikelyGeological;
+      p.reason = "Neighbour offset follows the local trend.";
+    }
     return;
   }
-  const double relative = std::isfinite(sample.value[0]) && sample.value[0] > 0. && error(sample.errors[0]) ? sample.errors[0]/sample.value[0] : NAN;
-  const double phaseError = channelValid(sample, 1) ? sample.errors[1] : NAN;
-  if(std::isfinite(relative)) point.scores[3] = relative/options.maximumRelativeRhoError;
-  if(std::isfinite(phaseError)) point.scores[3] = std::isfinite(point.scores[3]) ?
-    std::max(point.scores[3], phaseError/options.maximumPhaseError) : phaseError/options.maximumPhaseError;
-  point.details[3] = "Main-data uncertainty: rho error " + (std::isfinite(relative) ? number(100.*relative) + "%" : "unavailable") +
-    "; phase error " + (std::isfinite(phaseError) ? number(phaseError) + " degrees" : "unavailable") +
-    ". Limits: " + number(100.*options.maximumRelativeRhoError*options.threshold[3]) + "% or " +
-    number(options.maximumPhaseError*options.threshold[3]) + " degrees. Score is error / base limit, not sigma. Errors are not modified.";
+  const auto strength = [&](unsigned k) {
+    return static_cast<unsigned>(std::lround(35. * std::min(1., p.scores[k]/options.threshold[k] - 1.)));
+  };
+  unsigned response = 0;
+  if(p.flagged[1]) {
+    response = 50 + strength(1) + 5 * (p.periodSupport-1);
+    if(p.periodWindows > 1 && p.periodSupport == 1) response -= 20;
+    p.reason = "Period outlier in " + std::to_string(p.periodSupport) + "/" +
+      std::to_string(p.periodWindows) + " windows.";
+  }
+  if(p.flagged[2]) {
+    response = std::max(response, 50 + strength(2));
+    p.reason += " Local neighbour disagreement.";
+  }
+  if(p.flagged[4]) {
+    response = std::max(response, 55 + strength(4) + (elevatedBandErrors ? 5 : 0));
+    p.reason += " Repeated reversals.";
+  }
+  const unsigned related = p.votes() - unsigned(p.flagged[3]);
+  if(p.flagged[0] && !p.rhoReviewOnly()) p.reason += " Isolated Rho+ misfit.";
+  if(related > 1) response += std::min(10u, 5*(related-1));
+  if(p.flagged[3]) {
+    response = std::max(response, 60 + strength(3) + (sustainedError ? 5 : 0)) + (related ? 15 : 0);
+    p.reason += sustainedError ? " Sustained high uncertainty." : " Elevated uncertainty.";
+  }
+  p.evidence = std::min(100u, response);
+  p.candidate = p.evidence >= options.highConfidence && p.votes() >= options.minimumFlags;
+  p.confidence = p.candidate ? Confidence::High : Confidence::Suspicious;
+  if(!p.reason.empty() && p.reason.front() == ' ') p.reason.erase(0, 1);
+  p.reason += " Score " + std::to_string(p.evidence) + " (minimum " + std::to_string(options.highConfidence) +
+    "). Flags " + std::to_string(p.votes()) + " (minimum " + std::to_string(options.minimumFlags) + ").";
 }
 }
-unsigned Point::votes() const { return std::count(flagged.begin(), flagged.end(), true); }
+bool Point::rhoReviewOnly() const {
+  return flagged[0] && (rhoRunLength > 1 || std::none_of(flagged.begin()+1, flagged.end(), [](bool f) { return f; }));
+}
+unsigned Point::votes() const {
+  return std::count(flagged.begin(), flagged.end(), true) - unsigned(rhoReviewOnly());
+}
 
 Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
                const Options &options, const std::function<bool(unsigned, unsigned)> &progress) {
@@ -119,7 +199,8 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
      !error(options.phaseAgreement) || options.phaseAgreement > 60. || options.neighbours < 3 ||
      !error(options.maximumTipperError) || !error(options.minimumTipperDifference) || !error(options.tipperAgreement) ||
      !error(options.maximumRelativeRhoError) || !error(options.maximumPhaseError) ||
-     options.minimumFlags < 1 || options.minimumFlags > criterionCount)
+     options.minimumFlags < 1 || options.minimumFlags > criterionCount ||
+     options.highConfidence < 1 || options.highConfidence > 100)
     throw std::invalid_argument("Invalid auto-masking settings.");
   for(const auto &name : targets) if(!survey.is_station_present(name)) throw std::invalid_argument("Selected station is no longer present.");
   Result result; unsigned done = 0;
@@ -157,15 +238,17 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
     for(unsigned c = 0; c < options.components.size(); ++c) if(options.components[c]) {
       if(cancelled()) return {{}, 0, true};
       const auto &curve = curves.at(name)[c]; const bool tipper = c >= 2;
-      std::map<double, double> rhoScores; std::string rhoStatus = "Disabled.";
+      std::vector<const Curve *> references;
+      for(const auto &other : neighbours) references.push_back(&curves.at(other.second)[c]);
+      const auto bands = options.criteria[4] ? noisyBands(curve, options, tipper) : std::vector<Band>{};
+      std::vector<RhoResidual> rho; std::string rhoStatus = "Disabled.";
       if(options.criteria[0] && tipper) rhoStatus = "Rho+ does not apply to tippers.";
       if(options.criteria[0] && !tipper) try {
         const auto fit = ImpedanceAnalysis::rhoPlus(ImpedanceAnalysis::curve(station, c == 0 ? ImpedanceAnalysis::Quantity::XY : ImpedanceAnalysis::Quantity::YX), options.rhoPlus);
         if(!fit.converged || !fit.gridStable) rhoStatus = "Provisional rho+ fit; excluded from automatic masking.";
         else {
-          rhoStatus = "Joint log-rho/phase residual from a stable rho+ fit; shared dispersion criterion, not a separate Kramers-Kronig vote.";
-          for(unsigned i = 0; i < fit.observed.size(); ++i)
-            rhoScores[fit.observed[i].period] = std::max(std::abs(fit.rhoResidual[i]), std::abs(fit.phaseResidual[i]));
+          rhoStatus = "Largest absolute log-resistivity or phase residual from a stable Rho+ fit.";
+          rho = rhoResiduals(curve, fit, options);
         }
       } catch(const std::exception &e) { rhoStatus = e.what(); }
       for(unsigned i = 0; i < curve.size(); ++i) {
@@ -173,62 +256,25 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
         const auto &s = curve[i]; if(!std::isfinite(s.value[0]) && !std::isfinite(s.value[1])) continue;
         Point point; point.station = name; point.component = std::array<RealDataType, 4>{{RealZxy, RealZyx, RealTzx, RealTzy}}[c]; point.frequency = s.frequency;
         point.details.fill("Disabled."); point.details[0] = rhoStatus;
-        if(rhoScores.count(s.period)) point.scores[0] = rhoScores.at(s.period);
-        else if(options.criteria[0] && !rhoScores.empty()) point.details[0] = "Sample lacks usable complex impedance or positive propagated errors.";
+        if(!rho.empty()) {
+          point.scores[0] = rho[i].score;
+          point.rhoRunLength = rho[i].runLength;
+          if(!std::isfinite(rho[i].score)) point.details[0] = "Sample lacks usable complex impedance or positive propagated errors.";
+        }
         if(options.criteria[1]) periodTest(point, curve, i, options, tipper);
-        bool spatialDeparture = false;
-        if(options.criteria[2] && !tipper) {
-          point.details[2] = "Needs three nearby, enabled stations with unique matching periods, positive phase errors and 75% phase agreement.";
-          if(channelValid(s, 1) && match(curve, s.period, options.periodTolerance) == &s) {
-            std::vector<double> phases, errors;
-            for(const auto &neighbour : neighbours)
-              if(const auto *other = match(curves.at(neighbour.second)[c], s.period, options.periodTolerance))
-                if(channelValid(*other, 1)) { phases.push_back(other->value[1]); errors.push_back(other->errors[1]); }
-            double reference; unsigned agreeing;
-            if(PhaseStatistics::consensus(phases, options.phaseAgreement, reference, agreeing)) {
-              std::vector<double> residuals;
-              for(double phase : phases) residuals.push_back(std::remainder(phase-reference, 360.));
-              const double departure = PhaseStatistics::separation(s.value[1], reference);
-              point.scores[2] = departure / std::hypot(s.errors[1], std::hypot(median(errors), spread(residuals)));
-              spatialDeparture = departure >= options.minimumPhaseDifference;
-              point.details[2] = number(departure) + " degrees from " + std::to_string(agreeing) + "/" + std::to_string(phases.size()) +
-                " agreeing neighbours; minimum departure " + number(options.minimumPhaseDifference) + " degrees. Phase only; no amplitude comparison.";
-            }
-          }
-        }
-        if(options.criteria[2] && tipper) {
-          point.details[2] = "Needs three matched neighbours and 75% agreement of complex tipper values.";
-          if(match(curve, s.period, options.periodTolerance) == &s &&
-             channelValid(s, 0) && channelValid(s, 1)) {
-            std::vector<const Sample *> refs;
-            std::array<std::vector<double>, 2> values, errors;
-            for(const auto &neighbour : neighbours)
-              if(const auto *other = match(curves.at(neighbour.second)[c], s.period, options.periodTolerance))
-                if(channelValid(*other, 0) && channelValid(*other, 1)) {
-                  refs.push_back(other);
-                  for(unsigned k = 0; k < 2; ++k) { values[k].push_back(other->value[k]); errors[k].push_back(other->errors[k]); }
-                }
-            if(refs.size() >= 3) {
-              const std::array<double, 2> centre{{median(values[0]), median(values[1])}};
-              const auto agreeing = std::count_if(refs.begin(), refs.end(), [&](const Sample *r) {
-                return std::hypot(r->value[0]-centre[0], r->value[1]-centre[1]) <= options.tipperAgreement;
-              });
-              if(agreeing >= 3 && agreeing >= .75*refs.size()) {
-                double score = 0.;
-                for(unsigned k = 0; k < 2; ++k) score = std::max(score, std::abs(s.value[k]-centre[k]) /
-                  std::hypot(s.errors[k], std::hypot(median(errors[k]), spread(values[k]))));
-                const double departure = std::hypot(s.value[0]-centre[0], s.value[1]-centre[1]);
-                point.scores[2] = score; spatialDeparture = departure >= options.minimumTipperDifference;
-                point.details[2] = "Complex tipper departure " + number(departure) + " from " + std::to_string(agreeing) +
-                  "/" + std::to_string(refs.size()) + " agreeing neighbours; minimum " + number(options.minimumTipperDifference) + ".";
-              }
-            }
-          }
-        }
-        if(options.criteria[3]) uncertaintyTest(point, s, options, tipper);
-        for(unsigned k = 0; k < criterionCount; ++k) point.flagged[k] = options.criteria[k] && std::isfinite(point.scores[k]) &&
-          point.scores[k] > options.threshold[k] && (k != 2 || spatialDeparture);
-        point.candidate = point.votes() >= options.minimumFlags;
+        if(options.criteria[2]) spatialTest(point, curve, i, references, options, tipper);
+        const bool sustainedError = options.criteria[3] && uncertaintyTest(point, curve, i, options, tipper);
+        if(options.criteria[4]) bandTest(point, bands[i], tipper);
+        point.flagged[0] = point.rhoRunLength > 0;
+        for(unsigned k : {1u, 3u, 4u})
+          point.flagged[k] = std::isfinite(point.scores[k]) && point.scores[k] > options.threshold[k];
+        if(point.rhoRunLength > 1)
+          point.details[0] += " Review only. " + std::to_string(point.rhoRunLength) +
+            " consecutive periods exceed the threshold. This may reflect geological structure.";
+        else if(point.flagged[0])
+          point.details[0] += point.rhoReviewOnly() ? " Isolated. Review only because no other check flagged this point."
+                                                   : " Isolated. Another check supports this flag.";
+        classify(point, options, sustainedError, options.criteria[4] && bands[i].elevatedErrors);
         result.points.push_back(std::move(point));
       }
     }

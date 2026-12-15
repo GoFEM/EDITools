@@ -1,118 +1,219 @@
 #include "ui/masking/AutoMaskSettings.h"
+#include "ui/ToolTips.h"
 #include "ui/workspace/WorkspaceView.h"
-#include <QSignalBlocker>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStandardItemModel>
+#include <algorithm>
 
 QStringList AutoMaskSettings::criterionNames() {
-  return {QObject::tr("Rho+ / dispersion"), QObject::tr("Period outliers"), QObject::tr("Neighbours"), QObject::tr("Uncertainty")};
+  return {tr("Rho+"), tr("Period outliers"), tr("Neighbours"), tr("Uncertainty"), tr("Noisy band")};
 }
+
 QStringList AutoMaskSettings::criterionHelp() {
   return {
-    QObject::tr("Joint resistivity/phase consistency using the existing rho+ fit and main-data propagated errors. Only converged, grid-stable fits contribute. Rho+ already constrains dispersion; it is one criterion, not an independent Kramers–Kronig vote. This is a 1-D consistency test, not a general 3-D validity verdict."),
-    QObject::tr("Leave-one-out robust linear trend in log(period), using two samples on each side. Tests log resistivity and circular phase; the larger standardized residual is one vote. Tippers use real and imaginary values, with no log or angle transform. Includes reference scatter and measured errors. No extrapolation, no missing/masked reference samples, no large period gaps."),
-    QObject::tr("Impedance phase, or complex tipper values, using enabled nearby stations throughout the survey. Requires at least three matching neighbours and 75% agreement: circular phase for impedance, complex distance for tippers. Includes measured errors and robust spatial scatter. Unknown coordinates, ambiguous periods or weak agreement provide no vote. Geological differences can be real; review candidates."),
-    QObject::tr("Flag poorly resolved data when the main-data resistivity error, phase error, or absolute tipper error exceeds its limit. Unlike normalized residuals, large errors increase this score. Includes endpoints and isolated periods; requires no fit or neighbours. Limits are in Settings. The score and threshold are multiples of the limits, not sigma. Data and error floors stay unchanged.")};
+    tr("Compare resistivity and phase with a 1-D Rho+ fit. An isolated misfit counts only when another check flags the same component and period. Consecutive misfits may reflect geological structure and are shown for review only. Only converged, grid-stable fits contribute."),
+    tr("Compare a point with a local trend in log period, leaving that point out. The larger deviation in log resistivity or circular phase counts once. Tippers use real and imaginary values. The trend needs valid samples on both sides and cannot cross large gaps."),
+    tr("Compare impedance phase or complex tipper values with nearby enabled stations, allowing for local trends in the offsets. At least three neighbours and 75% agreement are required. Raw offsets without a reliable trend are for review only."),
+    tr("Flag a large reported resistivity, phase or absolute tipper error, including at endpoints and isolated periods. The threshold multiplies the error limits in the Uncertainty group. Data and error floors stay unchanged."),
+    tr("Flag at least three consecutive reversals in one channel. Each step must exceed the threshold times the combined errors at the two periods. This avoids treating an isolated spike on a slope as a noisy band.")};
 }
+
 AutoMaskSettings::AutoMaskSettings(const AutoMask::Options &options, WorkspaceView &view)
-  : QObject(&view), view(view), initial(options) {
-  WorkspaceView::Tools componentRow;
-  const QStringList labels{"XY", "YX", "Tzx", "Tzy"};
-  for(unsigned c = 0; c < components.size(); ++c) {
-    auto *box = new QCheckBox(labels[c], &view); box->setObjectName("autoMask" + labels[c]);
-    box->setChecked(initial.components[c]); components[c] = box; componentRow.emplace_back(box);
-  }
-  WorkspaceView::Tools criteriaRow;
-  const auto criterionNames = this->criterionNames(), help = criterionHelp();
-  for(unsigned k = 0; k < AutoMask::criterionCount; ++k) {
-    criteria[k] = new QCheckBox(criterionNames[k], &view); criteria[k]->setObjectName("autoMaskCriterion" + QString::number(k));
-    criteria[k]->setChecked(initial.criteria[k]); criteria[k]->setToolTip(help[k]);
-    thresholds[k] = new QDoubleSpinBox(&view); thresholds[k]->setObjectName("autoMaskThreshold" + QString::number(k));
-    thresholds[k]->setRange(.1, 100.); thresholds[k]->setValue(initial.threshold[k]); thresholds[k]->setSuffix(k == 3 ? " × limit" : " σ"); thresholds[k]->setToolTip(help[k]);
-    criteriaRow.emplace_back(criteria[k]); criteriaRow.emplace_back(thresholds[k]);
-  }
-  votes = new QSpinBox(&view); votes->setObjectName("autoMaskMinimumFlags"); votes->setRange(1, AutoMask::criterionCount); votes->setValue(initial.minimumFlags);
-  votes->setToolTip(QObject::tr("A suggested mask needs at least this many enabled criteria to flag the same component and period. Unsupported tests do not count. The default is one: any enabled criterion can nominate points for review. Increase it to require agreement between checks; this can exclude very noisy points that only fail the uncertainty check. You can override individual suggestions in the table."));
-  componentRow.emplace_back(tr("Minimum flags"), votes);
-  WorkspaceView::Tools periodRow;
-  WorkspaceView::Tools neighbourRow;
-  WorkspaceView::Tools uncertaintyRow;
-  auto spin = [&](WorkspaceView::Tools &row, const char *name, const QString &label, double low, double high, double value, const QString &tip) {
-    auto *box = new QDoubleSpinBox(&view);
+  : QObject(&view), view(view) {
+  const auto page = tr("Mask settings");
+  auto check = [&](const QString &name, const QString &label, const QString &tip) {
+    auto *box = new QCheckBox(label, &view);
     box->setObjectName(name);
-    if(low == .001) box->setDecimals(3);
-    box->setRange(low, high); box->setValue(value);
-    box->setKeyboardTracking(false); box->setToolTip(tip);
-    row.emplace_back(label, box);
+    ToolTips::set(box, tip);
+    connect(box, &QCheckBox::toggled, this, &AutoMaskSettings::changed);
     return box;
   };
-  density = new QSpinBox(&view); density->setObjectName("autoMaskDensity"); density->setRange(4, 48); density->setValue(initial.rhoPlus.intervalsPerDecade);
-  density->setToolTip(QObject::tr("Rho+ intervals per decade. Error floors always come from the main data and are never changed here.")); periodRow.emplace_back(tr("Rho+ grid"), density);
-  gap = spin(periodRow, "autoMaskGap", QObject::tr("Max period ratio"), 1.01, 100., initial.maximumGapRatio, QObject::tr("Maximum adjacent-period ratio within the five-sample local window. Each sample must be distinct. Large gaps invalidate the local test."));
-  radius = spin(neighbourRow, "autoMaskRadius", QObject::tr("Radius (km)"), .01, 20000., initial.radiusKm, QObject::tr("Maximum WGS84 distance to reference stations."));
-  neighbours = new QSpinBox(&view); neighbours->setObjectName("autoMaskNeighbours"); neighbours->setRange(3, 50); neighbours->setValue(initial.neighbours); neighbourRow.emplace_back(tr("Neighbours"), neighbours);
-  tolerance = spin(neighbourRow, "autoMaskTolerance", QObject::tr("Period match (%)"), 0., 10., 100.*initial.periodTolerance, QObject::tr("Relative period tolerance. Matches must be unique on both sides; no frequency interpolation."));
-  departure = spin(neighbourRow, "autoMaskDeparture", QObject::tr("Min phase offset (°)"), .1, 180., initial.minimumPhaseDifference, QObject::tr("Spatial phase departure must meet this minimum as well as exceed the sigma threshold."));
-  agreement = spin(neighbourRow, "autoMaskAgreement", QObject::tr("Phase agreement (°)"), .1, 60., initial.phaseAgreement, QObject::tr("At least three and 75% of matched neighbours must agree within this angle of their circular medoid."));
-  rhoError = spin(uncertaintyRow, "autoMaskRhoError", QObject::tr("Max ρ error (%)"), .1, 10000., 100.*initial.maximumRelativeRhoError,
-    QObject::tr("Base limit for the main-data one-sigma resistivity error divided by resistivity. The uncertainty threshold multiplies this limit. This filters poor precision without changing error floors."));
-  phaseError = spin(uncertaintyRow, "autoMaskPhaseError", QObject::tr("Max phase error (°)"), .1, 360., initial.maximumPhaseError,
-    QObject::tr("Base limit for the main-data one-sigma phase error. Either resistivity or phase error exceeding its limit supplies one uncertainty vote, including at endpoints."));
-  tipperError = spin(uncertaintyRow, "autoMaskTipperError", QObject::tr("Max tipper error"), .001, 10., initial.maximumTipperError,
-    QObject::tr("Absolute one-sigma error limit for either part of Tzx/Tzy. Does not divide by amplitude: zero tippers remain valid."));
-  tipperDeparture = spin(neighbourRow, "autoMaskTipperDeparture", QObject::tr("Min tipper offset"), .001, 10., initial.minimumTipperDifference,
-    QObject::tr("Minimum complex tipper difference from neighbours, in addition to the standardized residual threshold."));
-  tipperAgreement = spin(neighbourRow, "autoMaskTipperAgreement", QObject::tr("Tipper agreement"), .001, 10., initial.tipperAgreement,
-    QObject::tr("At least three and 75% of matched neighbours must agree within this complex tipper distance."));
-  const auto page = tr("Mask settings");
-  view.addToolGroup(page, tr("Components"), componentRow);
-  view.addToolGroup(page, tr("Criteria"), criteriaRow);
-  view.addToolGroup(page, tr("Rho+ and period checks"), periodRow);
-  view.addToolGroup(page, tr("Neighbours"), neighbourRow);
-  view.addToolGroup(page, tr("Uncertainty"), uncertaintyRow);
-  connect(this, &AutoMaskSettings::changed, this, &AutoMaskSettings::updateVisibility);
-  updateVisibility();
-  for(auto *box : criteria) connect(box, &QCheckBox::toggled, this, &AutoMaskSettings::changed);
-  for(auto *box : components) connect(box, &QCheckBox::toggled, this, &AutoMaskSettings::changed);
-  for(auto *box : thresholds) connect(box, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AutoMaskSettings::changed);
-  for(auto *box : {gap, radius, tolerance, departure, agreement, rhoError, phaseError, tipperError, tipperDeparture, tipperAgreement})
+  auto integer = [&](const QString &name, int low, int high) {
+    auto *box = new QSpinBox(&view);
+    box->setObjectName(name);
+    box->setRange(low, high);
+    box->setKeyboardTracking(false);
+    connect(box, QOverload<int>::of(&QSpinBox::valueChanged), this, &AutoMaskSettings::changed);
+    return box;
+  };
+  auto decimal = [&](const QString &name, double low, double high, double step = 1.) {
+    auto *box = new QDoubleSpinBox(&view);
+    box->setObjectName(name);
+    if (low == .001) box->setDecimals(3);
+    box->setRange(low, high);
+    box->setSingleStep(step);
+    box->setKeyboardTracking(false);
     connect(box, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AutoMaskSettings::changed);
-  for(auto *box : {votes, neighbours, density}) connect(box, QOverload<int>::of(&QSpinBox::valueChanged), this, &AutoMaskSettings::changed);
+    return box;
+  };
+
+  using AutoMask::Preset;
+  preset = new QComboBox(&view);
+  preset->setObjectName("autoMaskPreset");
+  for (auto mode : {Preset::Conservative, Preset::Balanced, Preset::Aggressive, Preset::Custom})
+    preset->addItem(QString::fromUtf8(AutoMask::presetName(mode)), static_cast<int>(mode));
+  // Custom describes manual edits. It is never a command to reset the controls.
+  if (auto *model = qobject_cast<QStandardItemModel *>(preset->model()))
+    model->item(preset->findData(static_cast<int>(Preset::Custom)))->setEnabled(false);
+  connect(preset, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+    if (index < 0) return;
+    const auto mode = static_cast<Preset>(preset->itemData(index).toInt());
+    if (mode == Preset::Custom) return;
+    setSensitivity(AutoMask::preset(mode));
+    emit changed();
+  });
+  votes = integer("autoMaskMinimumFlags", 1, AutoMask::criterionCount);
+  highConfidence = integer("autoMaskHighConfidence", 1, 100);
+  view.addToolGroup(page, tr("Sensitivity"), {
+    {tr("Preset"), preset, tr("Set the check thresholds, minimum flags, score cutoff, multiscale and empirical scatter options. Your components, enabled checks, error limits and search settings stay in place. Edit a preset value to switch to Custom.")},
+    {tr("Min flags"), votes, tr("Minimum number of eligible checks flagging the same component and period. An isolated Rho+ misfit needs another flag to count. Consecutive Rho+ misfits add no votes.")},
+    {tr("Score ≥"), highConfidence, tr("High confidence requires both the minimum number of eligible flags and an evidence score at least this high. The score ranks evidence and does not estimate probability. Amber points are for review only. No masks change until you apply them.")}});
+  preset->setMinimumContentsLength(12);
+
+  WorkspaceView::Tools componentRow;
+  const QStringList labels{"XY", "YX", "Tzx", "Tzy"};
+  for (unsigned c = 0; c < components.size(); ++c) {
+    components[c] = check("autoMask" + labels[c], labels[c],
+      tr("Include %1 even when its plot is hidden. Real and imaginary parts share a mask.").arg(labels[c]));
+    componentRow.emplace_back(components[c]);
+  }
+  view.addToolGroup(page, tr("Components"), componentRow);
+
+  WorkspaceView::Tools criteriaRow;
+  const auto names = criterionNames(), help = criterionHelp();
+  for (unsigned k = 0; k < criteria.size(); ++k) {
+    criteria[k] = check("autoMaskCriterion" + QString::number(k), names[k], help[k]);
+    thresholds[k] = decimal("autoMaskThreshold" + QString::number(k), .1, 100., .1);
+    thresholds[k]->setSuffix(k == 3 ? tr(" × limit") : k == 4 ? tr(" × error") : tr(" σ"));
+    thresholds[k]->setAccessibleName(tr("%1 threshold").arg(names[k]));
+    ToolTips::set(thresholds[k], help[k]);
+    criteriaRow.emplace_back(criteria[k]);
+    criteriaRow.emplace_back(thresholds[k]);
+  }
+  view.addToolGroup(page, tr("Checks and thresholds"), criteriaRow);
+
+  multiscale = check("autoMaskMultiscale", tr("Multiscale"),
+    tr("The five-point trend determines the flag. Check seven and eleven points where available to see how consistently the outlier appears. This changes the evidence score while counting the flag only once."));
+  empiricalScatter = check("autoMaskEmpiricalScatter", tr("Empirical scatter"),
+    tr("Include scatter around local period and neighbour trends in the estimated uncertainty. Reported errors and error floors stay unchanged."));
+  density = integer("autoMaskDensity", 4, 48);
+  gap = decimal("autoMaskGap", 1.01, 100., .1);
+  view.addToolGroup(page, tr("Period checks"), {
+    multiscale, empiricalScatter,
+    {tr("Max ratio"), gap, tr("A larger ratio between adjacent periods breaks a Rho+ run and separates high-error runs and blocks period, neighbour and noisy-band checks across the gap.")},
+    {tr("Rho+ grid"), density, tr("Rho+ intervals per decade. Error floors come from the main data and stay unchanged.")}});
+
+  radius = decimal("autoMaskRadius", .01, 20000.);
+  neighbours = integer("autoMaskNeighbours", 3, 50);
+  tolerance = decimal("autoMaskTolerance", 0., 10., .01);
+  departure = decimal("autoMaskDeparture", .1, 180.);
+  agreement = decimal("autoMaskAgreement", .1, 60.);
+  tipperDeparture = decimal("autoMaskTipperDeparture", .001, 10., .01);
+  tipperAgreement = decimal("autoMaskTipperAgreement", .001, 10., .01);
+  view.addToolGroup(page, tr("Neighbours"), {
+    {tr("Radius (km)"), radius, tr("Maximum WGS84 distance to reference stations.")},
+    {tr("Neighbours"), neighbours, tr("Maximum number of nearby stations to use for a comparison.")},
+    {tr("Period match (%)"), tolerance, tr("Relative period tolerance. Matches must be unique on both sides. No frequency interpolation is used.")},
+    {tr("Min phase offset (°)"), departure, tr("Spatial phase departure must meet this minimum and exceed the sigma threshold.")},
+    {tr("Phase agreement (°)"), agreement, tr("At least three and 75% of matched neighbours must agree within this angle of their circular medoid.")},
+    {tr("Min tipper offset"), tipperDeparture, tr("Minimum complex tipper difference from neighbours, in addition to the standardized residual threshold.")},
+    {tr("Tipper agreement"), tipperAgreement, tr("At least three and 75% of matched neighbours must agree within this complex tipper distance.")}});
+
+  rhoError = decimal("autoMaskRhoError", .1, 10000.);
+  phaseError = decimal("autoMaskPhaseError", .1, 360.);
+  tipperError = decimal("autoMaskTipperError", .001, 10., .01);
+  view.addToolGroup(page, tr("Uncertainty"), {
+    {tr("Max ρ error (%)"), rhoError, tr("Base limit for the one-sigma resistivity error divided by resistivity. The uncertainty threshold multiplies this limit.")},
+    {tr("Max phase error (°)"), phaseError, tr("Base limit for one-sigma phase error. Either resistivity or phase error exceeding its limit gives one uncertainty flag.")},
+    {tr("Max tipper error"), tipperError, tr("Absolute one-sigma error limit for either part of Tzx or Tzy. Zero tippers remain valid.")}});
+
+  connect(this, &AutoMaskSettings::changed, this, &AutoMaskSettings::updateControls);
+  setOptions(options);
 }
+
 AutoMask::Options AutoMaskSettings::options() const {
-  auto result = initial;
-  for(unsigned k = 0; k < criteria.size(); ++k) { result.criteria[k] = criteria[k]->isChecked(); result.threshold[k] = thresholds[k]->value(); }
-  for(unsigned c = 0; c < components.size(); ++c) result.components[c] = components[c]->isChecked();
-  result.minimumFlags = votes->value(); result.neighbours = neighbours->value(); result.rhoPlus.intervalsPerDecade = density->value();
-  result.maximumGapRatio = gap->value(); result.radiusKm = radius->value(); result.periodTolerance = tolerance->value()/100.;
-  result.minimumPhaseDifference = departure->value(); result.phaseAgreement = agreement->value();
-  result.maximumRelativeRhoError = rhoError->value()/100.; result.maximumPhaseError = phaseError->value();
-  result.maximumTipperError = tipperError->value(); result.minimumTipperDifference = tipperDeparture->value(); result.tipperAgreement = tipperAgreement->value();
+  AutoMask::Options result;
+  for (unsigned k = 0; k < criteria.size(); ++k) {
+    result.criteria[k] = criteria[k]->isChecked();
+    result.threshold[k] = thresholds[k]->value();
+  }
+  for (unsigned c = 0; c < components.size(); ++c) result.components[c] = components[c]->isChecked();
+  result.minimumFlags = votes->value();
+  result.highConfidence = highConfidence->value();
+  result.multiscale = multiscale->isChecked();
+  result.empiricalScatter = empiricalScatter->isChecked();
+  result.neighbours = neighbours->value();
+  result.rhoPlus.intervalsPerDecade = density->value();
+  result.maximumGapRatio = gap->value();
+  result.radiusKm = radius->value();
+  result.periodTolerance = tolerance->value() / 100.;
+  result.minimumPhaseDifference = departure->value();
+  result.phaseAgreement = agreement->value();
+  result.maximumRelativeRhoError = rhoError->value() / 100.;
+  result.maximumPhaseError = phaseError->value();
+  result.maximumTipperError = tipperError->value();
+  result.minimumTipperDifference = tipperDeparture->value();
+  result.tipperAgreement = tipperAgreement->value();
   return result;
 }
-void AutoMaskSettings::setOptions(const AutoMask::Options &options) {
-  const QSignalBlocker block(this); initial = options;
-  for(unsigned k = 0; k < criteria.size(); ++k) { criteria[k]->setChecked(options.criteria[k]); thresholds[k]->setValue(options.threshold[k]); }
-  for(unsigned c = 0; c < components.size(); ++c) components[c]->setChecked(options.components[c]);
-  votes->setValue(options.minimumFlags); neighbours->setValue(options.neighbours); density->setValue(options.rhoPlus.intervalsPerDecade);
-  gap->setValue(options.maximumGapRatio); radius->setValue(options.radiusKm); tolerance->setValue(options.periodTolerance * 100.);
-  departure->setValue(options.minimumPhaseDifference); agreement->setValue(options.phaseAgreement);
-  rhoError->setValue(options.maximumRelativeRhoError * 100.); phaseError->setValue(options.maximumPhaseError);
-  tipperError->setValue(options.maximumTipperError); tipperDeparture->setValue(options.minimumTipperDifference); tipperAgreement->setValue(options.tipperAgreement);
-  updateVisibility();
+
+void AutoMaskSettings::setSensitivity(const AutoMask::Options &options) {
+  const QSignalBlocker block(this);
+  for (unsigned k = 0; k < thresholds.size(); ++k) thresholds[k]->setValue(options.threshold[k]);
+  votes->setValue(options.minimumFlags);
+  highConfidence->setValue(options.highConfidence);
+  multiscale->setChecked(options.multiscale);
+  empiricalScatter->setChecked(options.empiricalScatter);
 }
-void AutoMaskSettings::updateVisibility() {
+
+void AutoMaskSettings::setOptions(const AutoMask::Options &options) {
+  const QSignalBlocker block(this);
+  setSensitivity(options);
+  for (unsigned k = 0; k < criteria.size(); ++k) criteria[k]->setChecked(options.criteria[k]);
+  for (unsigned c = 0; c < components.size(); ++c) components[c]->setChecked(options.components[c]);
+  neighbours->setValue(options.neighbours);
+  density->setValue(options.rhoPlus.intervalsPerDecade);
+  gap->setValue(options.maximumGapRatio);
+  radius->setValue(options.radiusKm);
+  tolerance->setValue(options.periodTolerance * 100.);
+  departure->setValue(options.minimumPhaseDifference);
+  agreement->setValue(options.phaseAgreement);
+  rhoError->setValue(options.maximumRelativeRhoError * 100.);
+  phaseError->setValue(options.maximumPhaseError);
+  tipperError->setValue(options.maximumTipperError);
+  tipperDeparture->setValue(options.minimumTipperDifference);
+  tipperAgreement->setValue(options.tipperAgreement);
+  updateControls();
+}
+
+void AutoMaskSettings::updateControls() {
+  // Workspace restore also reaches this path, after all saved values are loaded.
+  const auto current = options();
+  const QSignalBlocker block(preset);
+  preset->setCurrentIndex(preset->findData(static_cast<int>(AutoMask::matchingPreset(current))));
   const auto show = [this](QWidget *widget, bool visible) {
     widget->setEnabled(visible);
     view.setToolVisible(widget, visible);
   };
-  for(unsigned k = 0; k < criteria.size(); ++k) show(thresholds[k], criteria[k]->isChecked());
-  show(density, criteria[0]->isChecked()); show(gap, criteria[1]->isChecked());
-  const bool z = components[0]->isChecked() || components[1]->isChecked(), t = components[2]->isChecked() || components[3]->isChecked();
-  for(auto *widget: std::vector<QWidget *>{radius, neighbours, tolerance}) show(widget, criteria[2]->isChecked());
-  for(auto *widget: {departure, agreement}) show(widget, criteria[2]->isChecked() && z);
-  for(auto *widget: {tipperDeparture, tipperAgreement}) show(widget, criteria[2]->isChecked() && t);
-  for(auto *widget: {rhoError, phaseError}) show(widget, criteria[3]->isChecked() && z);
-  show(tipperError, criteria[3]->isChecked() && t);
+  const bool z = current.components[0] || current.components[1];
+  const bool t = current.components[2] || current.components[3];
+  auto enabled = current.criteria;
+  if (!z) enabled[0] = false;
+  if (!z && !t) enabled.fill(false);
+  for (unsigned k = 0; k < criteria.size(); ++k) show(thresholds[k], enabled[k]);
+  show(density, enabled[0]);
+  show(gap, std::any_of(enabled.begin(), enabled.end(), [](bool on) { return on; }));
+  show(multiscale, enabled[1]);
+  show(empiricalScatter, enabled[1] || enabled[2]);
+  show(radius, enabled[2]);
+  show(neighbours, enabled[2]);
+  show(tolerance, enabled[2]);
+  for (auto *widget : {departure, agreement}) show(widget, enabled[2] && z);
+  for (auto *widget : {tipperDeparture, tipperAgreement}) show(widget, enabled[2] && t);
+  for (auto *widget : {rhoError, phaseError}) show(widget, enabled[3] && z);
+  show(tipperError, enabled[3] && t);
 }

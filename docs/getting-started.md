@@ -89,7 +89,9 @@ the shortcut brings up the search field.
 
 Open, Save, Undo and Redo remain in the upper left. In TF view, use
 **TF appearance** for ranges, colours, markers and display options, **Auto mask**
-for previews and application, and **Mask settings** for thresholds. Other tabs
+for previews and application, and **Mask settings** for [sensitivity presets
+and thresholds](editing.md#sensitivity-and-review). **Balanced** is the default.
+Other tabs
 provide their own pages, such as **Profile tools**, **Profile appearance** and
 **Strike tools**. Component visibility controls remain beside the plots.
 

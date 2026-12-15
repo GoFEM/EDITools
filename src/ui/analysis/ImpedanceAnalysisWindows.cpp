@@ -208,9 +208,9 @@ struct ImpedanceValidityWindow::Impl {
     apply=new QPushButton(QObject::tr("Apply masks"),w); apply->setObjectName("validityApplyMasks"); apply->setEnabled(false);
     applyAll=new QPushButton(QObject::tr("Apply all stations"),w); applyAll->setObjectName("validityApplyAllMasks"); applyAll->setEnabled(false);
     undo=new QPushButton(QObject::tr("Undo masks"),w); undo->setObjectName("validityUndoMasks"); undo->setEnabled(false);
-    ToolTips::set(preview,QObject::tr("Automatically highlight candidates when stations, components or fit settings change. Requires a converged, grid-stable XY/YX fit. Preview never changes masks."));
-    ToolTips::set(apply,QObject::tr("Mask the previewed component/periods in one pass, including both resistivity and phase. Each Zxy candidate also masks Zxx; each Zyx candidate also masks Zyy at the same period. Respects Data → Link Z / PT masks; when linked, all PT entries at each candidate period are masked. Tippers are unchanged. No repeated automatic rejection."));
-    ToolTips::set(applyAll,QObject::tr("Fit the checked XY/YX components independently at every enabled station using the current threshold, grid density and main-data errors, then apply one masking pass. Zxy also masks Zxx; Zyx also masks Zyy. Disabled stations and unavailable or unstable fits are skipped. Cancel stops the batch without changing any masks. Undo restores the whole batch."));
+    ToolTips::set(preview,QObject::tr("Highlight all Rho+ threshold crossings from converged, grid-stable XY/YX fits. Preview never changes masks. Use Auto mask to require supporting checks."));
+    ToolTips::set(apply,QObject::tr("Apply the Rho+ threshold alone, including consecutive misfits. This masks both resistivity and phase. XY also masks XX and YX also masks YY. Edit → Link Z / PT adds all PT entries at each affected period. Tippers are unchanged."));
+    ToolTips::set(applyAll,QObject::tr("Apply the Rho+ threshold alone to every enabled station, including consecutive misfits. XY also masks XX and YX also masks YY. Unavailable or unstable fits are skipped. Cancel stops the batch before any edits. Undo restores the whole batch."));
     ToolTips::set(undo,QObject::tr("Undo the most recent survey edit. When opened from the main window, this uses the shared Edit history, including edits made in other windows."));
 
     maskStatus=new QLabel(w); maskStatus->setObjectName("validityMaskStatus"); maskStatus->setWordWrap(true); layout->addWidget(maskStatus);

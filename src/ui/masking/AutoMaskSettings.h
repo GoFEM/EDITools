@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QStringList>
 class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QSpinBox;
 class WorkspaceView;
@@ -19,13 +20,15 @@ public:
 signals:
   void changed();
 private:
-  void updateVisibility();
+  void setSensitivity(const AutoMask::Options &options);
+  void updateControls();
   WorkspaceView &view;
-  AutoMask::Options initial;
+  QComboBox *preset;
+  QCheckBox *multiscale, *empiricalScatter;
   std::array<QCheckBox *, 4> components;
   std::array<QCheckBox *, AutoMask::criterionCount> criteria;
   std::array<QDoubleSpinBox *, AutoMask::criterionCount> thresholds;
-  QSpinBox *votes, *neighbours, *density;
+  QSpinBox *votes, *highConfidence, *neighbours, *density;
   QDoubleSpinBox *gap, *radius, *tolerance, *departure, *agreement, *rhoError, *phaseError,
     *tipperError, *tipperDeparture, *tipperAgreement;
 };

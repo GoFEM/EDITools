@@ -2,6 +2,11 @@
 add_library(editools_data STATIC
   core/AutoMask.cpp
   core/AutoMask.h
+  core/AutoMaskSeries.h
+  core/AutoMaskSpatial.cpp
+  core/AutoMaskSpatial.h
+  core/AutoMaskPeriod.cpp
+  core/AutoMaskPeriod.h
   core/Datum.cpp
   core/Datum.h
   core/EDIFileReader.cpp

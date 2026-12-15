@@ -348,11 +348,18 @@ void WorkspaceController::clearWorkspace() {
 }
 void WorkspaceController::restoreWorkspace(const QJsonObject &state) {
   restoringWorkspace = true;
-  for (const auto &entry : state["views"].toArray()) {
+  // The TF editors outlive the project. Older workspaces contain only a subset
+  // of these controls, and projects predating tabs contain none.
+  host.autoMaskWorkflow->resetOptions();
+  const auto views = state["views"].toArray();
+  auto *pair = host.findChild<QAction *>("actionAuto_mask_pair");
+  if (views.isEmpty())
+    pair->setChecked(true);
+  for (const auto &entry : views) {
     const auto saved = entry.toObject();
     if (saved["type"].toString() == "tf") {
       const auto settings = saved["state"].toObject();
-      host.findChild<QAction *>("actionAuto_mask_pair")->setChecked(settings["pairDiagonals"].toBool(true));
+      pair->setChecked(settings["pairDiagonals"].toBool(true));
       host.autoMaskWorkflow->settingsView()->restoreViewState(settings["autoMask"].toObject());
       workspaces->setTabText(0, saved["title"].toString(tr("TF view")));
       host.findChild<QAction *>("actionStation_navigator")->setChecked(settings["navigator"].toBool(true));

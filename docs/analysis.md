@@ -152,6 +152,13 @@ errors. In particular, diagonal components and tensor averages are not generally
 1-D responses. This is a consistency diagnostic, not an automatic bad-data test;
 fits alone do not change observations or masks. **CSV…** exports the displayed values.
 
+**Rho+ validity** offers explicit masking by the Rho+ threshold alone, including
+consecutive misfits. Use [Auto mask](editing.md#auto-masking) to require
+support from other checks and a minimum evidence score. Auto mask retains
+consecutive Rho+ misfits for review without giving them a vote.
+Turning on **TF appearance → Rho+ guides** only
+changes the display.
+
 For the selected station's checked **XY / YX** components, the **Preview masks**
 checkbox highlights
 periods where either normalized log-resistivity or phase residual exceeds the

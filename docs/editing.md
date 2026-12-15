@@ -106,50 +106,101 @@ once the current preview contains suggested edits.
   without changing masks. Results from an earlier survey or settings are
   discarded automatically.
 
-The ribbon has separate switches for **XY**, **YX**, **Tzx** and **Tzy**.
-**Settings** opens the **Mask settings** ribbon with controls for the enabled
-checks. Disabled checks are skipped. **Minimum flags** defaults to one, so
-any enabled check can nominate a point. Requiring agreement can exclude noisy
-points that fail only the uncertainty check.
+### Sensitivity and review
 
-- Rho+ uses the existing joint resistivity/phase fit and propagated main-data
-  errors. Only converged, grid-stable fits contribute. Dispersion consistency is
-  included in this check, rather than counted again as an independent test.
-  Rho+ does not apply to tippers and never supplies a tipper vote.
-- Period outliers use a robust trend in log period, excluding the tested point,
-  with two reference samples on each side. Neither endpoints nor masked/missing
-  reference samples or excessive period gaps are bridged. Resistivity and circular
-  phase residuals share one vote, with measured errors and reference scatter.
-  Tippers use real/imaginary residuals without logarithms or phase wrapping.
-- Neighbours compares uniquely matched periods among nearby enabled sites,
-  including sites outside the target selection. It requires at least three
-  neighbours and 75% phase agreement. Distance, period tolerance, angular departure
-  and agreement limits are adjustable. Impedance amplitude differences do not
-  contribute. Tippers compare complex values with an adjustable minimum offset
-  (default 0.05) and agreement distance (0.1).
-- Uncertainty flags poorly resolved data, including endpoints, when the main-data
-  one-sigma resistivity error exceeds 50% of resistivity or the phase error exceeds
-  15°. Both limits are adjustable in **Settings**. Its score is the larger error /
-  limit ratio, and its threshold defaults to 1×. This check catches noisy data whose
-  large errors suppress normalized residuals; it does not change those errors.
-  Tippers use an absolute error limit (default 0.05), so small or zero amplitudes
-  with small errors are not rejected merely for their relative error.
+Use **Auto mask → Settings** to open the **Mask settings** ribbon. Start with
+**Balanced**. Choose **Conservative** when you want to inspect more points by
+hand, or **Aggressive** for a more sensitive preview. Check the preview before
+applying a preset to several stations.
 
-The three consistency checks default to 3 sigma. These are standardized residuals for screening,
-not calibrated probabilities: genuine spatial or multidimensional structure can
-also disagree with these models. In particular, amplitude–phase dispersion
-relations require additional assumptions beyond causality; see the
-[dispersion-relation study](https://link.springer.com/article/10.1186/s40623-020-01273-4).
-This tool does not implement a general 3-D Kramers–Kronig validity test.
+| Preset | Rho+, period and neighbour thresholds | Noisy band | Uncertainty multiplier | Minimum score |
+| --- | ---: | ---: | ---: | ---: |
+| Conservative | 4σ | 4× error | 1.25× | 82 |
+| Balanced | 3σ | 3× error | 1× | 70 |
+| Aggressive | 2.5σ | 2.5× error | 0.75× | 55 |
 
-Review scores and hover explanations in the table; check or uncheck individual
-suggestions while viewing the plotted mask plan. **Flagged only** includes every
-point flagged by any check, even if it falls below **Minimum flags**. **CSV…** saves
-settings, scores, reasons and choices without source paths. **Pair diagonals** adds
-Zxx for checked Zxy points and Zyy for Zyx; **Link Z / PT** adds PT masks. Both can be
-disabled. Impedance/PT and tipper edits remain independent. A tipper candidate
-masks both real and imaginary parts of that component only. **Apply checked** changes only the reviewed masks
-in one Undo step; preview and analysis never alter data, errors or error floors.
+Each preset enables **Multiscale** and **Empirical scatter** and sets **Min flags**
+to one. Switching presets keeps your **XY**, **YX**, **Tzx** and **Tzy** selections,
+enabled checks, search limits, grid and error limits. Editing preset values
+switches the label to **Custom**. Projects save these settings separately for
+the TF view and each review tab.
+
+- **High** points meet both **Score ≥** and **Min flags**. Only these points
+  start checked and appear as red circles in TF preview.
+- **Suspicious** points need review. Examples include a marginal deviation,
+  a Rho+ misfit without support or a large neighbour difference at an endpoint
+  where the local trend is unavailable.
+- **Likely geological** means the local trend explains a large difference from
+  neighbours and no other check votes to mask the point. Inspect the response before
+  interpreting the difference.
+
+The [score](development.md#reproducing-an-auto-mask-score) ranks evidence
+from 0 to 100 without estimating probability. The strongest
+response check carries most of the weight. Other response checks together add
+at most 10 points because they use the same observations. A large reported
+uncertainty can qualify on its own and gives more support when a response
+check also flags the point. Raising **Min flags** can exclude noisy data
+identified by uncertainty alone.
+
+### What the five checks measure
+
+- **Rho+** uses the propagated errors from a stable joint fit of apparent
+  resistivity and phase for XY or YX. **Rho+ alone never selects a point.**
+  An isolated misfit adds a vote only when another enabled check flags the
+  same station, component and period. Consecutive misfits add no votes.
+  A sustained mismatch with a 1-D model may reflect real structure. Masked
+  or unusable samples, a score at or below threshold or a gap larger than
+  **Max ratio** break a run. See [Rho+ validity](analysis.md#impedance-validity-and-rho)
+  for manual masking by Rho+ alone.
+- **Period outliers** fits a robust line against log period, leaving the
+  tested value out. Two usable samples on each side are required. The larger
+  deviation in log resistivity or circular phase determines the flag. Tippers
+  use real and imaginary values. **Multiscale** also checks 7- and 11-point
+  windows. Agreement in the same channel strengthens the 5-point result.
+  The windows together can give only one vote.
+- **Neighbours** compares the station's phase or complex tipper with nearby
+  enabled sites, including sites outside the target selection. For each
+  neighbour it estimates the usual offset from the two matched periods on
+  either side, then tests the remaining difference. A vote needs at least
+  three neighbours, 75% agreement, unique period matches and the minimum
+  departure (15° or 0.05 for tippers by default). A raw difference with
+  insufficient local support remains available for review. Spatial
+  comparisons ignore impedance amplitude.
+- **Uncertainty** compares reported errors with the configured limits. Defaults
+  are 50% of resistivity, 15° of phase and 0.05 for either tipper part.
+  The largest error divided by its limit is compared with the preset
+  multiplier. This works at endpoints and for zero tippers. Exceeding the
+  limit for at least three consecutive periods in the same channel adds
+  support without adding votes.
+- **Noisy band** looks for at least three consecutive reversals in one
+  channel. Both steps at each reversal must exceed the threshold times
+  their combined measurement error. Rising errors inside the band strengthen
+  the evidence. Only the turning points are flagged, leaving the samples
+  on either side alone.
+
+**Empirical scatter** adds a robust estimate of the variation around the fitted
+period and neighbour trends to the uncertainty used for scoring. Masked or
+unusable samples and excessive period gaps interrupt local checks. Analysis
+never rewrites data, errors or error floors.
+
+Real spatial or multidimensional structure can disagree with the models.
+Amplitude–phase dispersion relations require assumptions beyond causality,
+as discussed in this [dispersion-relation study](https://link.springer.com/article/10.1186/s40623-020-01273-4).
+Auto mask does not implement a general 3-D Kramers–Kronig validity test.
+
+### Reviewing and applying edits
+
+In **Detailed review**, hover over **Confidence · score** or an individual
+check for the reasons behind the decision. The table hides disabled checks. Amber highlights points and checks
+for review. **Flagged only** includes zero-vote diagnostics and manually
+checked points. Check or uncheck any row to adjust the plotted plan. **CSV…**
+records the settings, scores, raw flags, Rho+ run length and vote, window and
+band support, confidence, reasons and manual choices without source paths.
+
+**Pair diagonals** adds Zxx for checked Zxy points and Zyy for Zyx.
+**Link Z / PT** adds phase tensor masks. Both can be disabled. A tipper
+candidate masks both real and imaginary parts of that component only.
+**Apply checked** commits the reviewed plan in one Undo step.
 
 ## Edit history
 

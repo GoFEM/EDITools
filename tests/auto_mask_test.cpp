@@ -145,6 +145,230 @@ void impedance(const QString &directory) {
   }
   check(bytes(survey) == original, "Rho+ analysis changed errors or masks");
 }
+// A 100 ohm-m half-space with a four-degree phase offset at selected periods.
+MTSurveyData rhoFixture(const QString &directory, std::set<unsigned> offsets) {
+  auto survey = fixture(directory, false);
+  auto &station = survey.get_station_data("A");
+  const double pi = std::acos(-1.);
+  std::set<double> frequencies;
+  for(unsigned i = 0; i < 17; ++i) frequencies.insert(std::ldexp(1., -int(i)));
+  station.set_size(frequencies.size(), true);
+  station.set_frequencies(frequencies);
+  for(unsigned i = 0; i < 17; ++i) {
+    const double f = std::ldexp(1., -int(i));
+    const double magnitude = std::sqrt(2*pi*f * 4e-7*pi * 100.);
+    const auto z = std::polar(magnitude, (offsets.count(i) ? 49. : 45.) * pi/180.);
+    station.set_data(f, {RealZxy, ImagZxy}, {z.real(), z.imag()}, {.01*magnitude, .01*magnitude});
+  }
+  station.calculate_apparent_resistivity();
+  station.calculate_phase();
+  station.set_error_floor(0.);
+  return survey;
+}
+
+void rhoSupport(const QString &directory) {
+  const auto single = rhoFixture(directory, {8});
+  AutoMask::Options options;
+  options.components = {{true, false, false, false}};
+  options.criteria = {{true, false, false, false}};
+  auto result = AutoMask::analyse(single, {"A"}, options);
+  const auto &isolated = point(result, 1./256.);
+  check(isolated.flagged[0] && isolated.rhoRunLength == 1 && isolated.rhoReviewOnly() &&
+        !isolated.votes() && !isolated.candidate, "Rho+ alone nominated an isolated point");
+  options.minimumFlags = 2;
+  options.criteria[1] = true;
+  result = AutoMask::analyse(single, {"A"}, options);
+  check(point(result, 1./256.).votes() == 2 && point(result, 1./256.).candidate,
+        "An independently supported isolated Rho+ misfit lost its vote");
+  auto uncertain = options;
+  uncertain.criteria = {{true, false, false, true}};
+  uncertain.maximumRelativeRhoError = .015;
+  result = AutoMask::analyse(single, {"A"}, uncertain);
+  check(point(result, 1./256.).candidate && point(result, 1./256.).flagged[3],
+        "Uncertainty did not support an isolated Rho+ misfit");
+  auto spatial = options;
+  spatial.criteria = {{true, false, true, false}};
+  auto neighbours = single;
+  for(const auto *name : {"B", "C", "D", "E", "F"})
+    neighbours.get_station_data(name).set_data(1./256., {PhsZxy}, {80.}, {1.});
+  result = AutoMask::analyse(neighbours, {"A"}, spatial);
+  const auto &unsupported = point(result, 1./256.);
+  check(unsupported.spatialUnsupported && unsupported.confidence == AutoMask::Confidence::Suspicious &&
+        !unsupported.candidate && !unsupported.votes(), "Unmatched flanks supplied a spatial vote");
+  const auto &grid = single.get_station_data("A").frequencies();
+  for(const auto *name : {"B", "C", "D", "E", "F"}) {
+    auto &site = neighbours.get_station_data(name);
+    site.set_size(grid.size(), true);
+    site.set_frequencies(std::set<double>(grid.begin(), grid.end()));
+    for(double f : grid) site.set_data(f, {RhoZxy, PhsZxy}, {100., f == 1./256. ? 80. : 45.}, {1., 1.});
+  }
+  result = AutoMask::analyse(neighbours, {"A"}, spatial);
+  check(point(result, 1./256.).candidate && point(result, 1./256.).flagged[2],
+        "Neighbour disagreement did not support an isolated Rho+ misfit");
+
+  const auto pair = rhoFixture(directory, {7, 8});
+  result = AutoMask::analyse(pair, {"A"}, options);
+  for(double f : {1./128., 1./256.}) {
+    const auto &p = point(result, f);
+    check(p.rhoRunLength == 2 && p.flagged[1] && p.votes() == 1 && !p.candidate,
+          "A Rho+ run supplied a second vote");
+  }
+  options.minimumFlags = 1;
+  check(point(AutoMask::analyse(pair, {"A"}, options), 1./256.).candidate,
+        "A Rho+ run suppressed an independent period outlier");
+  options.maximumGapRatio = 1.5;
+  options.criteria[1] = false;
+  check(point(AutoMask::analyse(pair, {"A"}, options), 1./256.).rhoRunLength == 1,
+        "Rho+ run bridged a large period gap");
+
+  auto run = rhoFixture(directory, {7, 8, 9});
+  result = AutoMask::analyse(run, {"A"});
+  for(double f : {1./128., 1./256., 1./512.}) {
+    const auto &p = point(result, f);
+    check(p.rhoRunLength == 3 && p.rhoReviewOnly() && !p.candidate, "Consecutive Rho+ flags triggered masking");
+  }
+  run.get_station_data("A").set_data_mask(RealZxy, 1./256., false);
+  result = AutoMask::analyse(run, {"A"});
+  for(double f : {1./128., 1./512.})
+    check(point(result, f).rhoRunLength == 1, "Rho+ run bridged a masked period");
+}
+
+void adaptiveChecks(const QString &directory) {
+  auto survey = rhoFixture(directory, {8});
+  AutoMask::Options options;
+  options.components = {{true, false, false, false}};
+  options.criteria = {{false, true, false, false, false}};
+  auto result = AutoMask::analyse(survey, {"A"}, options);
+  const auto &spike = point(result, 1./256.);
+  check(spike.periodWindows == 3 && spike.periodSupport == 3 && spike.votes() == 1 &&
+        spike.candidate && !spike.reason.empty(), "Multiscale period support counted as independent checks");
+  const auto evidence = spike.evidence;
+  options.multiscale = false;
+  result = AutoMask::analyse(survey, {"A"}, options);
+  check(point(result, 1./256.).periodWindows == 1 && point(result, 1./256.).evidence < evidence,
+        "Single-window setting did not remove corroboration");
+  options.multiscale = true;
+  options.highConfidence = evidence + 1;
+  result = AutoMask::analyse(survey, {"A"}, options);
+  check(!point(result, 1./256.).candidate && point(result, 1./256.).confidence == AutoMask::Confidence::Suspicious,
+        "Eligible votes bypassed the score cutoff");
+  options.highConfidence = 70;
+  auto &station = survey.get_station_data("A");
+  station.set_data_mask(RealZxy, 1./16., false);
+  result = AutoMask::analyse(survey, {"A"}, options);
+  check(point(result, 1./256.).periodWindows == 2, "Longest period window crossed a masked sample");
+
+  auto other = fixture(directory, false);
+  auto &a = other.get_station_data("A");
+  for(unsigned i = 0; i < 9; ++i) {
+    // Smooth offset from neighbours, crossing the phase seam.
+    a.set_data(std::ldexp(1., -int(i)), {PhsZxy, RealTzx, ImagTzx},
+               {std::remainder(176.+i, 360.), .4+.01*i, .4}, {1., .01, .01});
+  }
+  options = {};
+  options.criteria[0] = false;
+  result = AutoMask::analyse(other, {"A"}, options);
+  for(auto component : {RealZxy, RealTzx}) {
+    const auto &context = point(result, 1./16., component);
+    check(context.spatialContext && context.confidence == AutoMask::Confidence::LikelyGeological &&
+          !context.votes() && !context.candidate, "Smooth station difference counted as an outlier");
+    const auto &endpoint = point(result, 1., component);
+    check(endpoint.spatialUnsupported && !endpoint.candidate, "Endpoint was extrapolated");
+  }
+  a.set_data(1./16., {PhsZxy, RealTzx}, {-150., .7}, {1., .01});
+  result = AutoMask::analyse(other, {"A"}, options);
+  for(auto component : {RealZxy, RealTzx}) {
+    const auto &p = point(result, 1./16., component);
+    check(p.flagged[1] && p.flagged[2] && !p.flagged[4] && p.candidate,
+          "Local outlier on a smooth offset missed or double-counted as a band");
+  }
+  for(const char *name : {"B", "C", "D"})
+    other.get_station_data(name).set_data_mask(RealZxy, 1./8., false);
+  result = AutoMask::analyse(other, {"A"}, options);
+  check(!point(result).flagged[2] && point(result).spatialUnsupported, "Spatial fit crossed masked reference periods");
+
+  for(unsigned i = 0; i < 9; ++i) {
+    const double sign = i == 4 ? -1. : (i == 3 || i == 5 ? 1. : 0.);
+    a.set_data(std::ldexp(1., -int(i)), {PhsZxy, RealTzx}, {45.+sign*12., .1+sign*.2}, {1., .01});
+  }
+  const auto original = bytes(other);
+  options.criteria = {{false, false, false, false, true}};
+  result = AutoMask::analyse(other, {"A"}, options);
+  for(const auto &p : result.points) {
+    const bool inBand = (p.component == RealZxy || p.component == RealTzx) && p.frequency <= 1./8. && p.frequency >= 1./32.;
+    check(p.candidate == inBand && p.bandLength == (inBand ? 3u : 0u), "Band check changed a flank or missed a reversal");
+  }
+  options.maximumGapRatio = 1.5;
+  for(const auto &p : AutoMask::analyse(other, {"A"}, options).points) check(!p.candidate, "Band crossed an excessive gap");
+  options.maximumGapRatio = 3.;
+  options.criteria = {{false, true, false, false, false}};
+  const auto robust = AutoMask::analyse(other, {"A"}, options);
+  options.empiricalScatter = false;
+  const auto declared = AutoMask::analyse(other, {"A"}, options);
+  check(point(robust).scores[1] < point(declared).scores[1] && bytes(other) == original,
+        "Empirical scatter failed to moderate residuals or rewrote the data");
+  a.set_data_mask(RealZxy, 1./16., false);
+  options.criteria = {{false, false, false, false, true}};
+  for(const auto &p : AutoMask::analyse(other, {"A"}, options).points)
+    if(p.component == RealZxy) check(!p.candidate, "Masked gap did not split a band");
+}
+
+void rhoReview(const QString &directory) {
+  auto survey = std::make_shared<MTSurveyData>(rhoFixture(directory, {7, 8, 9}));
+  const auto original = bytes(*survey);
+  AutoMask::Options options;
+  options.criteria = {{true, false, false, false}};
+  AutoMaskReview review(nullptr, survey, {"A"}, false, options, true, [] {});
+  analyseAndWait(control<QPushButton>(review, "autoMaskAnalyze"));
+  auto *table = control<QTableWidget>(review, "autoMaskCandidates");
+  auto *apply = control<QPushButton>(review, "autoMaskApply");
+  check(table->rowCount() == 3 && !apply->isEnabled(), "Rho+ review rows hidden or automatically checked");
+  for(int row = 0; row < 3; ++row)
+    check(table->item(row, 0)->checkState() == Qt::Unchecked && table->item(row, 5)->text().contains("3 in a row") &&
+          table->item(row, 5)->toolTip().contains("Review only") && table->item(row, 10)->text() == "0" &&
+          table->item(row, 4)->text().contains("Suspicious"),
+          "Rho+ run details or vote count missing");
+  control<QSpinBox>(review, "autoMaskMinimumFlags")->setValue(2);
+  analyseAndWait(control<QPushButton>(review, "autoMaskAnalyze"));
+  check(table->rowCount() == 3 && !apply->isEnabled(), "Increasing Minimum flags hid diagnostic rows");
+  table->item(0, 0)->setCheckState(Qt::Checked);
+  check(apply->isEnabled() && bytes(*survey) == original, "Manual Rho+ review changed data before Apply");
+  auto expected = *survey;
+  expected.get_station_data("A").set_data_mask(RealZxy, 1./128., false);
+  expected.get_station_data("A").set_data_mask(RealZxx, 1./128., false);
+  apply->click();
+  check(bytes(*survey) == bytes(expected), "Manual override must mask only the selected point and its paired diagonal");
+}
+
+void rhoPreview(const QString &directory) {
+  const auto path = directory + "/rho-preview.mtd";
+  auto survey = std::make_shared<MTSurveyData>(rhoFixture(directory, {8}));
+  ProjectFile::save(path, survey, {}, {}, {{"schema", 1}});
+  MainWindow window;
+  window.openProject(path);
+  auto action = [&](const char *name) { return control<QAction>(window, name); };
+  auto *list = control<QTreeWidget>(window, "stationList");
+  list->setCurrentItem(list->topLevelItem(0));
+  auto *status = control<QLabel>(window, "autoMaskStatus");
+  for(const auto *name : {"actionAuto_mask_check1", "actionAuto_mask_check2", "actionAuto_mask_check3", "actionAuto_mask_check4"})
+    action(name)->setChecked(false);
+  action("actionAuto_mask_preview")->setChecked(true);
+  waitFor([&] { return status->text().contains("Rho+"); }, "Rho+ preview did not report withheld flags");
+  check(!action("actionAuto_mask_apply")->isEnabled() && !action("actionAuto_mask_apply_next")->isEnabled(),
+        "Unsupported Rho+ flag enabled Apply");
+  auto *batch = action("actionAuto_mask_selected");
+  check(batch->isEnabled(), "No station selected for Rho+ batch test");
+  batch->trigger();
+  waitFor([&] { return batch->isEnabled(); }, "Rho+ batch did not finish");
+  check(!action("actionUndo")->isEnabled(), "Rho+ alone created a batch edit");
+  action("actionAuto_mask_check1")->setChecked(true);
+  waitFor([&] { return action("actionAuto_mask_apply")->isEnabled(); }, "Corroboration did not refresh the preview");
+  action("actionAuto_mask_apply")->trigger();
+  check(action("actionUndo")->isEnabled(), "Supported Rho+ edit was not undoable");
+  action("actionUndo")->trigger();
+  waitFor([&] { return action("actionAuto_mask_apply")->isEnabled(); }, "Undo failed to restore the supported point");
+}
+
 void noisyTail(const QString &directory) {
   auto survey = fixture(directory, false); auto &station = survey.get_station_data("A");
   const std::array<double, 3> frequencies{{1./64., 1./128., 1./256.}}, rho{{.25, 30., 250.}}, phase{{5., 30., 90.}};
@@ -163,7 +387,7 @@ void noisyTail(const QString &directory) {
     auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
     try {
       check(d, "Uncertainty review did not open");
-      for(unsigned k = 0; k < 3; ++k)
+      for(unsigned k : {0u, 1u, 2u, 4u})
         control<QCheckBox>(*d, ("autoMaskCriterion" + QString::number(k)).toUtf8().constData())->setChecked(false);
       auto *analyse = control<QPushButton>(*d, "autoMaskAnalyze"), *apply = control<QPushButton>(*d, "autoMaskApply");
       auto *table = control<QTableWidget>(*d, "autoMaskCandidates");
@@ -173,8 +397,10 @@ void noisyTail(const QString &directory) {
       waitFor([&] { return analyse->isEnabled(); }, "Detailed review cancellation timed out");
       check(!apply->isEnabled() && table->rowCount() == 0, "Cancelled review published candidates");
       analyseAndWait(analyse); check(table->rowCount() == 3 && apply->isEnabled(), "Uncertainty-only review omitted noisy endpoints");
+      check(table->isColumnHidden(5) && !table->isColumnHidden(8) && table->isColumnHidden(9),
+            "Review table did not follow the enabled checks");
       for(int i = 0; i < table->rowCount(); ++i)
-        check(table->item(i, 0)->checkState() == Qt::Checked && table->item(i, 7)->text().toDouble() > 1., "Uncertainty suggestions or ratio missing");
+        check(table->item(i, 0)->checkState() == Qt::Checked && table->item(i, 8)->text().toDouble() > 1., "Uncertainty suggestions or ratio missing");
       auto *criterion = control<QCheckBox>(*d, "autoMaskCriterion3"); criterion->setChecked(false);
       check(!analyse->isEnabled() && !apply->isEnabled() && table->rowCount() == 0 && !control<QDoubleSpinBox>(*d, "autoMaskRhoError")->isEnabled(), "Disabled uncertainty left stale suggestions or active settings");
       criterion->setChecked(true);
@@ -319,8 +545,14 @@ void workflow(const QString &directory) {
   const auto artifacts = qEnvironmentVariable("EDITOOLS_TEST_ARTIFACT_DIR");
   if(!artifacts.isEmpty()) {
     list->setCurrentItem(list->topLevelItem(1), 0, QItemSelectionModel::NoUpdate); waitPreview();
-    action("actionClassic_menus")->setChecked(false); control<QTabBar>(window, "ribbonTabs")->setCurrentIndex(2);
-    window.showNormal(); window.resize(1500, 900); QApplication::processEvents(); window.grab().save(artifacts + "/auto-mask-workflow.png");
+    action("actionClassic_menus")->setChecked(false);
+    window.showNormal(); window.resize(1500, 900);
+    auto *ribbon = control<QTabBar>(window, "ribbonTabs");
+    for(int i = 0; i < ribbon->count(); ++i)
+      if(ribbon->tabText(i).remove('&') == "Auto mask") ribbon->setCurrentIndex(i);
+    QApplication::processEvents(); window.grab().save(artifacts + "/auto-mask-workflow.png");
+    action("actionAuto_mask_settings")->trigger();
+    QApplication::processEvents(); window.grab().save(artifacts + "/auto-mask-settings.png");
   }
 }
 void dialog(const QString &directory) {
@@ -366,7 +598,10 @@ void dialog(const QString &directory) {
           });
           control<QPushButton>(*d, "autoMaskExport")->click();
           std::ifstream in(csv.toStdString()); const std::string text((std::istreambuf_iterator<char>(in)), {});
-          check(text.find("criterion_0_enabled=0") != std::string::npos && text.find("criterion_2_enabled=1") != std::string::npos && text.find(directory.toStdString()) == std::string::npos,
+          check(text.find("criterion_0_enabled=0") != std::string::npos && text.find("criterion_2_enabled=1") != std::string::npos &&
+                text.find("rho_run_length,rho_vote,votes,confidence,evidence,reason") != std::string::npos &&
+                text.find("high_confidence=70,multiscale=1,empirical_scatter=1") != std::string::npos &&
+                text.find("band_score") != std::string::npos && text.find("band_flag") != std::string::npos && text.find(directory.toStdString()) == std::string::npos,
                 "Audit missing criterion choices or leaked local path");
           d->reject();
         } else if(mode == 1) {
@@ -392,6 +627,9 @@ int main(int argc, char **argv) {
   QApplication app(argc, argv); QTemporaryDir directory;
   QCoreApplication::setOrganizationName("EDIToolsTests"); QCoreApplication::setApplicationName("AutoMask");
   QSettings::setDefaultFormat(QSettings::IniFormat); QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
-  try { engine(directory.path()); impedance(directory.path()); noisyTail(directory.path()); tippers(directory.path()); dialog(directory.path()); workflow(directory.path()); }
+  try {
+    engine(directory.path()); impedance(directory.path()); rhoSupport(directory.path()); adaptiveChecks(directory.path()); rhoReview(directory.path()); rhoPreview(directory.path());
+    noisyTail(directory.path()); tippers(directory.path()); dialog(directory.path()); workflow(directory.path());
+  }
   catch(const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

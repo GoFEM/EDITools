@@ -228,7 +228,7 @@ MainWindow::MainWindow(QWidget *parent) :
   auto *autoMenu = new QMenu(tr("Auto mask"), this); ui->menuBar->insertMenu(ui->menuData->menuAction(), autoMenu);
   for(const char *name : {"actionAuto_mask_preview", "actionAuto_mask_settings", "actionAuto_masking", "actionAuto_mask_previous", "actionAuto_mask_next",
        "actionAuto_mask_apply", "actionAuto_mask_apply_next", "actionAuto_mask_selected", "actionAuto_mask_check0", "actionAuto_mask_check1",
-       "actionAuto_mask_check2", "actionAuto_mask_check3", "actionAuto_mask_XY", "actionAuto_mask_YX", "actionAuto_mask_Tzx", "actionAuto_mask_Tzy", "actionAuto_mask_pair"})
+       "actionAuto_mask_check2", "actionAuto_mask_check3", "actionAuto_mask_check4", "actionAuto_mask_XY", "actionAuto_mask_YX", "actionAuto_mask_Tzx", "actionAuto_mask_Tzy", "actionAuto_mask_pair"})
     autoMenu->addAction(findChild<QAction *>(name));
   auto *reportAction = ui->menuFile->addAction(tr("Export survey report…"));
   reportAction->setObjectName("actionExport_survey_report");

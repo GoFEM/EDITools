@@ -1,8 +1,10 @@
 #include "UiFixtures.h"
+#include "ui/masking/AutoMaskWorkflow.h"
 #include "ui/workspace/WorkspaceTabs.h"
 #include "ui/analysis/profile/ProfileWindow.h"
 #include <QJsonArray>
 #include <QMessageBox>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -72,6 +74,86 @@ void unsaved_project(const QString &directory)
   check(prompts.shown == 4 && widget<QTreeWidget>(next, "stationList")->topLevelItemCount() == 1 &&
         ProjectFile::load(original).workspace["views"].toArray().size() == 1,
         "Replacing a project ignored or saved a discarded workspace change");
+}
+
+void mask_settings(const QString &directory)
+{
+  const auto edi = directory + "/mask.edi", path = directory + "/mask.mtd";
+  const auto legacy = directory + "/mask-legacy.mtd", partial = directory + "/mask-partial.mtd";
+  write_edi(edi, {1., .1, .01});
+  auto survey = std::make_shared<MTSurveyData>("Mask settings");
+  std::vector<std::string> files{edi.toStdString()};
+  survey->load_from_edi(files);
+  write_project(legacy, survey);
+  ProjectFile::save(path, survey, {}, {}, {{"schema", 1}});
+  const QJsonObject controls{{"autoMaskThreshold1", QJsonObject{{"value", 4.25}}}};
+  const QJsonObject state{{"autoMask", QJsonObject{{"controls", controls}}}};
+  const QJsonObject tf{{"id", "tf"}, {"type", "tf"}, {"state", state}};
+  ProjectFile::save(partial, survey, {}, {}, {{"schema", 1}, {"views", QJsonArray{tf}}});
+
+  MainWindow window;
+  window.openProject(path);
+  auto *workflow = window.findChild<AutoMaskWorkflow *>();
+  check(workflow, "Missing auto-mask workflow");
+  auto &settings = *workflow->settingsView();
+  auto *preset = widget<QComboBox>(settings, "autoMaskPreset");
+  auto *period = widget<QCheckBox>(settings, "autoMaskCriterion1");
+  auto *multi = widget<QCheckBox>(settings, "autoMaskMultiscale");
+  auto *scatter = widget<QCheckBox>(settings, "autoMaskEmpiricalScatter");
+  auto *band = widget<QDoubleSpinBox>(settings, "autoMaskThreshold4");
+  auto *bandCheck = widget<QAction>(window, "actionAuto_mask_check4");
+  check(preset->currentText() == "Balanced" && multi->isChecked() && scatter->isChecked() &&
+        band->isEnabled(), "New mask settings did not start with the balanced defaults");
+  bandCheck->setChecked(false);
+  check(!band->isEnabled(), "Disabling noisy bands left the threshold active");
+  bandCheck->setChecked(true);
+  period->setChecked(false);
+  check(!multi->isEnabled() && scatter->isEnabled(), "Neighbours still require the scatter setting");
+  widget<QDoubleSpinBox>(settings, "autoMaskRadius")->setValue(45.);
+  widget<QCheckBox>(settings, "autoMaskCriterion2")->setChecked(false);
+  check(!scatter->isEnabled(), "Scatter remained editable without period or neighbour checks");
+  period->setChecked(true);
+  widget<QCheckBox>(settings, "autoMaskXY")->setChecked(false);
+  widget<QDoubleSpinBox>(settings, "autoMaskRhoError")->setValue(35.);
+  check(preset->currentText() == "Balanced", "Changing targets or error limits cleared the preset");
+  preset->setCurrentText("Conservative");
+  const auto conservative = workflow->currentOptions();
+  check(AutoMask::matchingPreset(conservative) == AutoMask::Preset::Conservative &&
+        !conservative.components[0] && !conservative.criteria[2] && conservative.radiusKm == 45. &&
+        conservative.maximumRelativeRhoError == .35, "Preset changed the search, checks or error limits");
+  band->setValue(4.75);
+  check(preset->currentText() == "Custom", "Manual noisy-band threshold did not switch to Custom");
+  bandCheck->setChecked(false);
+  multi->setChecked(false);
+  scatter->setChecked(false);
+  widget<QSpinBox>(settings, "autoMaskHighConfidence")->setValue(83);
+  widget<QAction>(window, "actionAuto_mask_pair")->setChecked(false);
+  widget<QAction>(window, "actionAuto_masking")->trigger();
+  auto *tabs = widget<WorkspaceTabs>(window, "workspaceTabs");
+  auto *review = widget<QComboBox>(*tabs->currentWidget(), "autoMaskPreset");
+  check(review->currentText() == "Custom", "Review did not inherit the station settings");
+  review->setCurrentText("Aggressive");
+  check(preset->currentText() == "Custom", "Review preset changed station settings");
+  widget<QAction>(window, "actionSave_project")->trigger();
+
+  window.openProject(partial);
+  const auto migrated = workflow->currentOptions();
+  check(preset->currentText() == "Custom" && migrated.threshold[1] == 4.25 &&
+        migrated.threshold[4] == 3. && migrated.highConfidence == 70 && migrated.multiscale &&
+        migrated.empiricalScatter && migrated.criteria[2] && migrated.components[0] && bandCheck->isChecked(),
+        "Legacy settings lost saved controls or inherited missing fields from the previous project");
+  window.openProject(path);
+  const auto restored = workflow->currentOptions();
+  check(preset->currentText() == "Custom" && restored.threshold[4] == 4.75 &&
+        restored.highConfidence == 83 && !restored.multiscale && !restored.empiricalScatter &&
+        !restored.criteria[2] && !restored.components[0] && !workflow->pairDiagonals() && !bandCheck->isChecked(),
+        "Custom settings were lost during project restore");
+  check(widget<QComboBox>(*tabs->currentWidget(), "autoMaskPreset")->currentText() == "Aggressive",
+        "Review did not restore its independent mask preset");
+  window.openProject(legacy);
+  check(preset->currentText() == "Balanced" && workflow->pairDiagonals() &&
+        widget<QAction>(window, "actionAuto_mask_check2")->isChecked(),
+        "Project without workspace inherited previous auto-mask settings");
 }
 
 void workspace_tabs(const QString &directory)
@@ -242,5 +324,6 @@ void workspace_tabs(const QString &directory)
 void runTest(const QString &directory)
 {
   unsaved_project(directory);
+  mask_settings(directory);
   workspace_tabs(directory);
 }

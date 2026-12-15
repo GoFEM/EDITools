@@ -19,14 +19,14 @@ AutoMaskWorkflow::AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
   auto action = [&](const char *name, const QString &text, const QString &help, bool checkable = false) {
     auto *a = new QAction(text, &window); a->setObjectName(name); a->setToolTip(help); a->setCheckable(checkable); return a;
   };
-  preview = action("actionAuto_mask_preview", tr("Preview"), tr("Show auto-mask candidates as red circles on the main plots. Refreshes when the station, data or settings change. Preview does not change masks."), true);
-  settings = action("actionAuto_mask_settings", tr("Settings…"), tr("Thresholds, required flags and neighbour limits. Uses the same settings as detailed review."));
+  preview = action("actionAuto_mask_preview", tr("Preview"), tr("Show high-confidence candidates as red circles on the main plots. Refreshes when the station, data or settings change. Preview does not change masks."), true);
+  settings = action("actionAuto_mask_settings", tr("Settings…"), tr("Set thresholds, required votes and neighbour limits. Detailed review starts with a copy of these settings."));
   details = action("actionAuto_masking", tr("Detailed review…"), tr("Review scores, check individual candidates and export an audit for selected sites."));
   previous = action("actionAuto_mask_previous", tr("Previous"), tr("Select the previous station in the table and highlight it on the map without applying masks."));
   next = action("actionAuto_mask_next", tr("Next"), tr("Select the next station in the table and highlight it on the map without applying masks."));
   apply = action("actionAuto_mask_apply", tr("Apply"), tr("Apply the current station's previewed masks as one Undo step."));
   applyNext = action("actionAuto_mask_apply_next", tr("Apply + next"), tr("Apply the current preview, then select the next station in the table and on the map."));
-  batch = action("actionAuto_mask_selected", tr("Apply to selected"), tr("Analyse all selected, enabled sites using the current checks and apply their candidates in one Undo step. Cancellation applies nothing. Unselected sites provide references only."));
+  batch = action("actionAuto_mask_selected", tr("Apply to selected"), tr("Analyse all selected, enabled sites using the current checks and apply high-confidence candidates in one Undo step. Cancellation applies nothing. Unselected sites provide references only."));
   pair = action("actionAuto_mask_pair", tr("Pair diagonals"), tr("For impedance candidates, also mask Zxx for Zxy and Zyy for Zyx. Does not affect tipper candidates."), true); pair->setChecked(true);
   const auto names = AutoMaskSettings::criterionNames(), help = AutoMaskSettings::criterionHelp();
   for(unsigned k = 0; k < criteria.size(); ++k) {
@@ -126,18 +126,35 @@ void AutoMaskWorkflow::analyseCurrent() {
   });
 }
 void AutoMaskWorkflow::present(const AutoMask::Result &result) {
-    std::vector<bool> checked; QStringList reasons;
-    for(const auto &p : result.points) {
-      checked.push_back(p.candidate);
-      if(p.candidate) {
-        QStringList flags;
-        for(unsigned k = 0; k < p.flagged.size(); ++k) if(p.flagged[k]) flags << AutoMaskSettings::criterionNames()[k];
-        reasons << tr("%1 · %2 s: %3").arg(AutoMask::componentName(p.component)).arg(1./p.frequency, 0, 'g', 6).arg(flags.join(", "));
-      }
-    }
-    pending = AutoMask::maskPlan(*snapshot, result.points, checked, pair->isChecked(), link->isChecked());
-    paint(pending); status->setText(tr("Auto mask · %1: %n candidate(s)", nullptr, std::count(checked.begin(), checked.end(), true)).arg(QString::fromStdString(current)));
-    status->setToolTip(reasons.isEmpty() ? tr("No candidates with the enabled checks. Unsupported tests provide no vote; open Detailed review for scores and reasons.") : reasons.join('\n'));
+  std::vector<bool> checked;
+  QStringList reasons;
+  const auto names = AutoMaskSettings::criterionNames();
+  unsigned reviewOnly = 0, suspicious = 0, geological = 0;
+  for(const auto &p : result.points) {
+    checked.push_back(p.candidate);
+    reviewOnly += p.rhoReviewOnly();
+    suspicious += p.confidence == AutoMask::Confidence::Suspicious;
+    geological += p.confidence == AutoMask::Confidence::LikelyGeological;
+    if(!p.candidate) continue;
+    QStringList flags;
+    for(unsigned k = 0; k < p.flagged.size(); ++k)
+      if(p.flagged[k] && !(k == 0 && p.rhoReviewOnly())) flags << names[k];
+    reasons << tr("%1 · %2 s · %3 · score %4").arg(AutoMask::componentName(p.component)).arg(1./p.frequency, 0, 'g', 6).arg(flags.join(", ")).arg(p.evidence);
+  }
+  pending = AutoMask::maskPlan(*snapshot, result.points, checked, pair->isChecked(), link->isChecked());
+  paint(pending);
+  auto message = tr("Auto mask · %1: %2 high confidence").arg(QString::fromStdString(current)).arg(reasons.size());
+  if(suspicious || geological) {
+    message += tr(" · %1 for review").arg(suspicious + geological);
+    reasons << tr("Detailed review shows %1 suspicious and %2 likely geological points. These start unchecked.")
+                 .arg(suspicious).arg(geological);
+  }
+  if(reviewOnly) {
+    message += tr(" · %1 Rho+ flags withheld").arg(reviewOnly);
+    reasons << tr("Open Detailed review for Rho+ flags without another check or across consecutive periods. These flags add no votes.");
+  }
+  status->setText(message);
+  status->setToolTip(reasons.isEmpty() ? tr("No candidates with the enabled checks. Open Detailed review for scores and reasons.") : reasons.join('\n'));
   updateActions();
 }
 void AutoMaskWorkflow::applyCurrent(bool advance) {
@@ -169,7 +186,7 @@ void AutoMaskWorkflow::applySelected() {
         AutoMask::apply(*survey, edits);
         history.recordMasks(tr("Auto masking selected sites"), selected);
         emit masksApplied();
-      }
+      } else window.statusBar()->showMessage(tr("No masks applied. Open Detailed review to inspect individual flags."), 8000);
     }
     refresh();
   }, progress);

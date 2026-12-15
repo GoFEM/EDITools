@@ -98,7 +98,8 @@ void MainWindow::setupRibbon()
       {tr("Selection"), {command("actionAuto_mask_selected", tr("Apply to selected"), "select-all-on")}},
       {tr("Mask links"), {command("actionAuto_mask_pair", tr("Pair diagonals"), "link"), link}, nullptr, Layout::Compact},
       {tr("Checks"), {command("actionAuto_mask_check0", tr("Rho+")), command("actionAuto_mask_check1", tr("Period outliers")),
-                      command("actionAuto_mask_check2", tr("Neighbours")), command("actionAuto_mask_check3", tr("Uncertainty"))}, nullptr, Layout::Compact},
+                      command("actionAuto_mask_check2", tr("Neighbours")), command("actionAuto_mask_check3", tr("Uncertainty")),
+                      command("actionAuto_mask_check4", tr("Noisy band"))}, nullptr, Layout::Compact},
       {tr("Components"), {action("actionAuto_mask_XY"), action("actionAuto_mask_YX"),
                           action("actionAuto_mask_Tzx"), action("actionAuto_mask_Tzy")}, nullptr, Layout::Compact}
     }, "Auto mask"}

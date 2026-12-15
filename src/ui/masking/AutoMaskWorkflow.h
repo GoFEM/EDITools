@@ -20,6 +20,11 @@ public:
                    const std::vector<std::shared_ptr<MTDataPlot>> &plots, QAction *linkTensorMasks);
   WorkspaceView *settingsView() const { return settingsWorkspace; }
   AutoMask::Options currentOptions() const { return options; }
+  void resetOptions() {
+    options = {};
+    syncOptions();
+    optionsChanged();
+  }
   bool pairDiagonals() const;
   void setData(std::shared_ptr<MTSurveyData> survey, const QString &station);
   void setSelection(std::set<std::string> stations, int row, int rowCount);

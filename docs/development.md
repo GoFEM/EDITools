@@ -169,6 +169,44 @@ for the independent resampling, import and group masking tests. Build and
 portable-runtime checks should pass on both Linux and Windows before updating
 the release packages.
 
+### Reproducing an auto-mask score
+
+The [decision rule](../src/core/AutoMask.cpp) uses fixed weights. For each
+eligible check except Rho+, let `r` be the measured score divided by the
+configured threshold. The contribution for severity is
+`round(35 × min(1, r − 1))`. Only flagged checks contribute.
+
+| Check | Base points before severity | Additional evidence |
+| --- | ---: | --- |
+| Period | 50 | Add 5 per additional supporting window. Subtract 20 when every available wider window disagrees and at least one exists. |
+| Neighbours | 50 | Only the departure after local trend removal qualifies. |
+| Noisy band | 55 | Add 5 if the median error inside the band is at least twice the larger flanking error. |
+| Uncertainty | 60 | Add 5 for three or more consecutive exceedances in the same channel. |
+
+Take the largest of the first three contributions. Add 5 per extra eligible
+response flag, including a supported isolated Rho+ misfit, up to 10 extra
+points. Compare this total with the uncertainty contribution and keep the
+larger value. Add 15 when both response and uncertainty checks contribute.
+Cap the result at 100. Apply the **Min flags** and **Score ≥** requirements
+to the result. A review-only flag provides no points or votes.
+
+### Auto-mask regression benchmark
+
+Run `ctest -V -R auto_mask_benchmark` from the build directory (add
+`-C Release` for multi-configuration builds). The test generates half-space
+and layered XY responses, then assesses the same nine cases with five
+neighbours and with none. Each preset sees 450 points, including 42 injected
+spikes, oscillations and high-error observations. The output separates missed
+injections, false selections and false selections at endpoints. Review-only
+rows count as unchecked. The fixtures test specific failure modes and cannot
+predict accuracy on field data.
+
+The default Balanced setting selects 38 of the 42 injected problems and
+none of the 408 clean points in this suite. The four unchecked injections
+are isolated endpoint spikes. The local fits need periods on both sides.
+`auto_mask_test` also exercises circular phase, complex tippers, masked gaps,
+score and vote thresholds, manual overrides, mask links, cancellation and Undo.
+
 ## Rebuilding v1.1
 
 Check out the `v1.1` tag. This release uses the same dependencies as v1.0,

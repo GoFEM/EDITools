@@ -67,10 +67,10 @@ struct AutoMaskReview::Impl {
   analyse = new QPushButton(QObject::tr("Analyze"), left); analyse->setObjectName("autoMaskAnalyze");
   flaggedOnly = new QCheckBox(QObject::tr("Flagged only"), left); flaggedOnly->setObjectName("autoMaskFlaggedOnly"); flaggedOnly->setChecked(true);
   exportAudit = new QPushButton(QObject::tr("CSV…"), left); exportAudit->setObjectName("autoMaskExport"); exportAudit->setEnabled(false);
-  table = new QTableWidget(left); table->setObjectName("autoMaskCandidates"); table->setColumnCount(5 + AutoMask::criterionCount);
-  table->setHorizontalHeaderLabels({QObject::tr("Use"), QObject::tr("Station"), QObject::tr("Component"), QObject::tr("Period (s)"), "ρ+ σ", QObject::tr("Period σ"), QObject::tr("Spatial σ"), QObject::tr("Error / limit"), QObject::tr("Flags")});
+  table = new QTableWidget(left); table->setObjectName("autoMaskCandidates"); table->setColumnCount(6 + AutoMask::criterionCount);
+  table->setHorizontalHeaderLabels({QObject::tr("Use"), QObject::tr("Station"), QObject::tr("Component"), QObject::tr("Period (s)"), QObject::tr("Confidence · score"), "ρ+ σ", QObject::tr("Period σ"), QObject::tr("Spatial σ"), QObject::tr("Error / limit"), QObject::tr("Band × error"), QObject::tr("Votes")});
   table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->verticalHeader()->hide(); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setStretchLastSection(true);
-  table->setToolTip(QObject::tr("Check points to include them in the mask plan. Coloured scores triggered a criterion; hover for support and reasons. A dash means unavailable, not a passed test. Flagged only includes points with any flag, even below the minimum flag count.")); layout->addWidget(table, 1);
+  table->setToolTip(QObject::tr("Only high-confidence points start checked. Hover over the confidence or a check for details. Amber cells indicate review. A dash means unavailable. Flagged only also shows manual selections.")); layout->addWidget(table, 1);
   paired = new QCheckBox(QObject::tr("Pair diagonals"), left); paired->setObjectName("autoMaskPair"); paired->setChecked(pairPreference);
   paired->setToolTip(QObject::tr("Also mask Zxx for each checked Zxy point, and Zyy for Zyx. These are associated edits, not independent detections."));
   linked = new QCheckBox(QObject::tr("Link Z / PT"), left); linked->setObjectName("autoMaskLink"); linked->setChecked(linkTensorMasks);
@@ -86,27 +86,53 @@ struct AutoMaskReview::Impl {
     edits = snapshot ? AutoMask::maskPlan(*snapshot, result.points, checked, paired->isChecked(), linked->isChecked()) : AutoMask::Edits{};
     const auto chosen = std::count(checked.begin(), checked.end(), true);
     unsigned total = 0; for(const auto &entry : edits) total += entry.second.size();
-    std::array<unsigned, AutoMask::criterionCount> supported{};
-    for(const auto &point : result.points) for(unsigned k = 0; k < supported.size(); ++k) supported[k] += std::isfinite(point.scores[k]);
+    unsigned high = 0, suspicious = 0, geological = 0;
+    for(const auto &point : result.points) {
+      high += point.candidate;
+      suspicious += point.confidence == AutoMask::Confidence::Suspicious;
+      geological += point.confidence == AutoMask::Confidence::LikelyGeological;
+    }
     plots->setEdits(edits, false); apply->setEnabled(total > 0);
-    summary->setText(QObject::tr("%1 checked / %2 assessed · %3 mask changes\nSupported: ρ+ %4 · period %5 · spatial %6 · uncertainty %7 · %8 disabled sites skipped")
-      .arg(chosen).arg(result.points.size()).arg(total).arg(supported[0]).arg(supported[1]).arg(supported[2]).arg(supported[3]).arg(result.disabled));
+    summary->setText(QObject::tr("%1 checked / %2 assessed · %3 mask changes\n%4 high confidence · %5 suspicious · %6 likely geological")
+      .arg(chosen).arg(result.points.size()).arg(total).arg(high).arg(suspicious).arg(geological));
+    if(result.disabled) summary->setText(summary->text() + QObject::tr(" · %1 disabled sites skipped").arg(result.disabled));
+    if(unsigned(std::count(used.criteria.begin(), used.criteria.end(), true)) < used.minimumFlags)
+      summary->setText(summary->text() + QObject::tr("\nFewer checks are enabled than required by Min flags. Only manual selections can be applied."));
   };
   populate = [this] {
     const QSignalBlocker block(table); table->setRowCount(0);
+    for(unsigned k = 0; k < AutoMask::criterionCount; ++k)
+      table->setColumnHidden(5+k, !used.criteria[k]);
     for(unsigned i = 0; i < result.points.size(); ++i) {
-      const auto &point = result.points[i]; if(flaggedOnly->isChecked() && !point.votes()) continue;
+      const auto &point = result.points[i];
+      if(flaggedOnly->isChecked() && !checked[i] && point.confidence == AutoMask::Confidence::None) continue;
       const int row = table->rowCount(); table->insertRow(row);
       auto *use = new QTableWidgetItem; use->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
       use->setCheckState(checked[i] ? Qt::Checked : Qt::Unchecked); use->setData(Qt::UserRole, i); table->setItem(row, 0, use);
       table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(point.station)));
       table->setItem(row, 2, new QTableWidgetItem(AutoMask::componentName(point.component)));
       table->setItem(row, 3, new QTableWidgetItem(QString::number(1./point.frequency, 'g', 12)));
+      auto *confidence = new QTableWidgetItem(QObject::tr("%1 · %2").arg(AutoMask::confidenceName(point.confidence)).arg(point.evidence));
+      confidence->setToolTip(QString::fromStdString(point.reason));
+      if(point.confidence != AutoMask::Confidence::None) {
+        confidence->setBackground(QColor(point.candidate ? "#fee2e2" : "#fef3c7"));
+        confidence->setForeground(QColor("#111827"));
+      }
+      table->setItem(row, 4, confidence);
       for(unsigned k = 0; k < AutoMask::criterionCount; ++k) {
         auto *cell = new QTableWidgetItem(std::isfinite(point.scores[k]) ? QString::number(point.scores[k], 'g', 3) : QStringLiteral("—"));
-        cell->setToolTip(QString::fromStdString(point.details[k])); if(point.flagged[k]) cell->setBackground(QColor("#fee2e2")); table->setItem(row, k+4, cell);
+        cell->setToolTip(QString::fromStdString(point.details[k]));
+        if(k == 0 && point.flagged[0])
+          cell->setText(cell->text() + (point.rhoRunLength == 1 ? QObject::tr(" · isolated") :
+                                       QObject::tr(" · %1 in a row").arg(point.rhoRunLength)));
+        if(point.flagged[k] || (k == 2 && (point.spatialContext || point.spatialUnsupported))) {
+          const bool counted = point.flagged[k] && !(k == 0 && point.rhoReviewOnly());
+          cell->setBackground(QColor(counted && point.candidate ? "#fee2e2" : "#fef3c7"));
+          cell->setForeground(QColor("#111827"));
+        }
+        table->setItem(row, k+5, cell);
       }
-      table->setItem(row, 4 + AutoMask::criterionCount, new QTableWidgetItem(QString::number(point.votes())));
+      table->setItem(row, 5 + AutoMask::criterionCount, new QTableWidgetItem(QString::number(point.votes())));
     }
   };
   invalidate = [this] {
@@ -132,9 +158,6 @@ struct AutoMaskReview::Impl {
     if(scope->currentIndex() == 1) { targets.clear(); for(const auto &name : survey->get_stations_names()) if(survey->is_active(name)) targets.insert(name); }
     used = settings->options();
     if(targets.empty() || std::none_of(used.components.begin(), used.components.end(), [](bool v) { return v; })) { summary->setText(QObject::tr("Choose sites and components.")); return; }
-    if(unsigned(std::count(used.criteria.begin(), used.criteria.end(), true)) < used.minimumFlags) {
-      summary->setText(QObject::tr("Enable enough criteria or lower Minimum flags explicitly.")); return;
-    }
     snapshot = this->history ? this->history->snapshot() : std::make_shared<MTSurveyData>(*survey);
     if(!snapshot) return;
     analyse->setEnabled(false);
@@ -165,19 +188,28 @@ struct AutoMaskReview::Impl {
     const auto path = QFileDialog::getSaveFileName(owner, QObject::tr("Export auto-mask audit"), "auto-mask.csv", QObject::tr("CSV (*.csv)")); if(path.isEmpty()) return;
     QSaveFile file(path); if(!file.open(QIODevice::WriteOnly)) { QMessageBox::warning(owner, QObject::tr("Export"), file.errorString()); return; }
     QTextStream out(&file); out.setEncoding(QStringConverter::Utf8); out.setRealNumberPrecision(17);
+    out << "# preset=" << AutoMask::presetName(AutoMask::matchingPreset(used)) << ",high_confidence=" << used.highConfidence
+        << ",multiscale=" << used.multiscale << ",empirical_scatter=" << used.empiricalScatter << '\n';
+    out << "# XY=" << used.components[0] << ",YX=" << used.components[1]
+        << ",Tzx=" << used.components[2] << ",Tzy=" << used.components[3] << '\n';
     out << "# minimum_flags=" << used.minimumFlags << ",max_gap_ratio=" << used.maximumGapRatio << ",neighbours=" << used.neighbours << ",radius_km=" << used.radiusKm
         << ",period_tolerance=" << used.periodTolerance << ",min_phase_degrees=" << used.minimumPhaseDifference << ",agreement_degrees=" << used.phaseAgreement << ",rho_grid=" << used.rhoPlus.intervalsPerDecade
         << ",max_tipper_error=" << used.maximumTipperError << ",min_tipper_difference=" << used.minimumTipperDifference << ",tipper_agreement=" << used.tipperAgreement
         << ",max_relative_rho_error=" << used.maximumRelativeRhoError << ",max_phase_error_degrees=" << used.maximumPhaseError
         << ",pair_diagonals=" << paired->isChecked() << ",link_z_pt=" << linked->isChecked() << '\n';
-    for(unsigned k = 0; k < AutoMask::criterionCount; ++k) out << "# criterion_" << k << "_enabled=" << used.criteria[k] << (k == 3 ? ",threshold_multiplier=" : ",threshold_sigma=") << used.threshold[k] << '\n';
-    out << "station,component,period_s,rho_score,period_score,spatial_score,uncertainty_ratio,rho_flag,period_flag,spatial_flag,uncertainty_flag,suggested,checked,rho_detail,period_detail,spatial_detail,uncertainty_detail\n";
+    for(unsigned k = 0; k < AutoMask::criterionCount; ++k) out << "# criterion_" << k << "_enabled=" << used.criteria[k] << (k == 3 ? ",threshold_multiplier=" : k == 4 ? ",threshold_error_multiple=" : ",threshold_sigma=") << used.threshold[k] << '\n';
+    out << "station,component,period_s,rho_score,period_score,spatial_score,uncertainty_ratio,band_score,rho_flag,period_flag,spatial_flag,uncertainty_flag,band_flag,suggested,checked,rho_detail,period_detail,spatial_detail,uncertainty_detail,band_detail,rho_run_length,rho_vote,votes,confidence,evidence,reason,period_support,period_windows,band_length,spatial_context,spatial_unsupported\n";
     auto quote = [](const std::string &s) { return '"' + QString::fromStdString(s).replace("\"", "\"\"") + '"'; };
     for(unsigned i = 0; i < result.points.size(); ++i) {
       const auto &p = result.points[i]; out << quote(p.station) << ',' << AutoMask::componentName(p.component) << ',' << 1./p.frequency;
       for(double score : p.scores) out << ',' << (std::isfinite(score) ? QString::number(score, 'g', 17) : QString());
       for(bool flag : p.flagged) out << ',' << flag;
-      out << ',' << p.candidate << ',' << checked[i]; for(const auto &detail : p.details) out << ',' << quote(detail); out << '\n';
+      out << ',' << p.candidate << ',' << checked[i];
+      for(const auto &detail : p.details) out << ',' << quote(detail);
+      out << ',' << p.rhoRunLength << ',' << (p.flagged[0] && !p.rhoReviewOnly()) << ',' << p.votes()
+          << ',' << AutoMask::confidenceName(p.confidence) << ',' << p.evidence << ',' << quote(p.reason)
+          << ',' << p.periodSupport << ',' << p.periodWindows << ',' << p.bandLength
+          << ',' << p.spatialContext << ',' << p.spatialUnsupported << '\n';
     }
     out.flush(); if(out.status() != QTextStream::Ok || !file.commit()) QMessageBox::warning(owner, QObject::tr("Export"), QObject::tr("Could not save the complete audit."));
   });
