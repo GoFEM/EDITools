@@ -37,5 +37,10 @@
     <file>fluent/settings.svg</file>
     <file>fluent/table.svg</file>
     <file>fluent/text-field.svg</file>
+    <file>tools/tab-new.svg</file>
+    <file>tools/duplicate.svg</file>
+    <file>tools/close.svg</file>
+    <file>tools/navigator.svg</file>
+    <file>tools/profile.svg</file>
   </qresource>
 </RCC>

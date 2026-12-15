@@ -4,6 +4,6 @@
 #include <QIcon>
 
 // Bundled SVG glyph, coloured using the current application palette.
-QIcon commandIcon(const char *name);
+QIcon commandIcon(const char *name, bool accent = false);
 
 #endif

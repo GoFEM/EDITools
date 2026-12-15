@@ -15,11 +15,211 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 
+#include <QCompleter>
+#include <QAbstractItemView>
+#include <QLineEdit>
+#include <QShortcut>
+#include <QStringListModel>
+#include <QToolTip>
+
+namespace {
+enum class ButtonStyle { Quick, Large, Compact };
+
+QToolButton *commandButton(QAction *action, QWidget *parent, ButtonStyle style)
+{
+  auto *tool = new QToolButton(parent);
+  tool->setDefaultAction(action);
+  const bool large = style == ButtonStyle::Large && !action->icon().isNull();
+  tool->setToolButtonStyle(style == ButtonStyle::Quick ? Qt::ToolButtonIconOnly :
+                           large ? Qt::ToolButtonTextUnderIcon : Qt::ToolButtonTextBesideIcon);
+  const int size = large ? 36 : 22;
+  tool->setIconSize(QSize(size, size));
+  tool->setAutoRaise(true);
+  tool->setProperty("command", true);
+  tool->setProperty("large", large);
+  tool->setAccessibleName(action->text().remove('&'));
+  if(action->menu()) tool->setPopupMode(QToolButton::InstantPopup);
+  tool->setVisible(action->isVisible());
+  QObject::connect(action, &QAction::changed, tool, [tool, action] { tool->setVisible(action->isVisible()); });
+  return tool;
+}
+
+// A conditional group takes its separator and caption with it when hidden.
+class RibbonGroup : public QWidget {
+public:
+  RibbonGroup(const CommandRibbon::Group &group, QWidget *parent) : QWidget(parent) {
+    setProperty("section", true);
+    auto *column = new QVBoxLayout(this);
+    column->setContentsMargins(7, 4, 7, 4);
+    column->setSpacing(2);
+    if(!group.title.isEmpty()) {
+      auto *caption = new QLabel(group.title, this);
+      caption->setProperty("caption", true);
+      caption->setAlignment(Qt::AlignCenter);
+      caption->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+      column->addWidget(caption);
+    }
+    if(!group.actions.empty()) {
+      const bool compact = group.layout == CommandRibbon::Layout::Compact;
+      auto *grid = new QGridLayout;
+      grid->setSpacing(2);
+      const int rows = compact ? (group.actions.size() > 4 ? 3 : 2) : 1;
+      int index = 0;
+      for(auto *action : group.actions) {
+        auto *tool = commandButton(action, this, compact ? ButtonStyle::Compact : ButtonStyle::Large);
+        if(rows == 3) tool->setProperty("dense", true);
+        grid->addWidget(tool, index % rows, index / rows);
+        ++index;
+      }
+      column->addLayout(grid, 1);
+    }
+    if(group.controls) {
+      auto *controls = group.controls;
+      column->addWidget(controls, 1);
+      controls->installEventFilter(this);
+      controls->show();
+      setVisible(!controls->property("ribbonHidden").toBool());
+    }
+  }
+protected:
+  bool eventFilter(QObject *object, QEvent *event) override {
+    if(event->type() == QEvent::DynamicPropertyChange &&
+       static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "ribbonHidden")
+      setVisible(!object->property("ribbonHidden").toBool());
+    return false;
+  }
+};
+}
+
+QWidget *CommandRibbon::controlPage(const Page &page, QWidget *parent)
+{
+  auto *content = new QWidget;
+  content->setObjectName("ribbonContent");
+  auto *row = new QHBoxLayout(content);
+  row->setContentsMargins(2, 2, 0, 0);
+  row->setSpacing(0);
+  for(const auto &group : page.groups) row->addWidget(new RibbonGroup(group, content));
+  row->addStretch();
+  auto *scroll = new QScrollArea(parent);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setWidgetResizable(true);
+  scroll->setWidget(content);
+  return scroll;
+}
+
+void CommandRibbon::appendPage(const Page &page, const QString &context)
+{
+  PageRecord record{page.id.isEmpty() ? QString(page.title).remove('&') : page.id, context, {}, {}};
+  for(const auto &group : page.groups) {
+    for(auto *action : group.actions)
+      if(!window.actions().contains(action)) window.addAction(action);
+    if(group.controls) record.controls.push_back({group.controls, group.controls->parentWidget()});
+  }
+  record.widget = controlPage(page, body);
+  body->addWidget(record.widget);
+  records.push_back(std::move(record));
+  tabs->addTab(page.title);
+}
+
+void CommandRibbon::setupSearch(QWidget *panel)
+{
+  search = new QLineEdit(panel);
+  search->setObjectName("ribbonSearch");
+  search->setClearButtonEnabled(true);
+  search->setPlaceholderText(tr("Find a command   Ctrl+K"));
+  search->setAccessibleName(tr("Find a command"));
+  search->setToolTip(tr("Find a command or setting on the available pages. Select a result to reveal it."));
+  search->setFixedWidth(qMax(186, fontMetrics().horizontalAdvance(search->placeholderText()) + 32));
+  completion = new QCompleter(new QStringListModel(search), search);
+  completion->setCaseSensitivity(Qt::CaseInsensitive);
+  completion->setFilterMode(Qt::MatchContains);
+  completion->setMaxVisibleItems(12);
+  completion->popup()->setMinimumWidth(360);
+  search->setCompleter(completion);
+  search->installEventFilter(this);
+  connect(search, &QLineEdit::textEdited, this, [this] { refreshSearch(); });
+  connect(completion, qOverload<const QString &>(&QCompleter::activated), this, [this](const QString &result) {
+    const auto destination = destinations.value(result);
+    search->clear();
+    if(!destination.page || !destination.target) return;
+    showPage(body->indexOf(destination.page));
+    auto *scroll = qobject_cast<QScrollArea *>(destination.page.data());
+    if(scroll) scroll->ensureWidgetVisible(destination.target, 20, 10);
+    destination.target->setFocus(Qt::ShortcutFocusReason);
+    if(!destination.target->isEnabled()) tabs->setFocus();
+    QToolTip::showText(destination.target->mapToGlobal(destination.target->rect().bottomLeft()),
+                       result, destination.target, {}, 2000);
+  });
+  const QKeySequence key(Qt::CTRL | Qt::Key_K);
+  for(auto *action : window.findChildren<QAction *>())
+    if(action->shortcuts().contains(key)) return;
+  auto *shortcut = new QShortcut(key, &window);
+  connect(shortcut, &QShortcut::activated, this, [this] {
+    search->show();
+    search->setFocus(Qt::ShortcutFocusReason);
+    search->selectAll();
+  });
+}
+
+void CommandRibbon::refreshSearch()
+{
+  destinations.clear();
+  for(int i = 0; i < tabs->count(); ++i) {
+    if(!tabs->isTabVisible(i)) continue;
+    auto *page = body->widget(i);
+    const auto title = tabs->tabText(i).remove('&');
+    for(auto *widget : page->findChildren<QWidget *>()) {
+      if(!widget->isVisibleTo(page)) continue;
+      QString label = widget->accessibleName();
+      if(auto *button = qobject_cast<QAbstractButton *>(widget)) {
+        if(auto *tool = qobject_cast<QToolButton *>(button); tool && tool->defaultAction())
+          label = tool->defaultAction()->iconText();
+        else label = button->text();
+      } else if(auto *caption = qobject_cast<QLabel *>(widget); caption && caption->buddy()) {
+        label = caption->text().remove(':');
+        widget = caption->buddy();
+      } else if(widget->focusPolicy() == Qt::NoFocus) continue;
+      label = label.remove('&').trimmed();
+      if(!label.isEmpty()) destinations.insert(title + "  ›  " + label, {page, widget});
+    }
+  }
+  auto *model = static_cast<QStringListModel *>(completion->model());
+  if(model->stringList() != destinations.keys()) model->setStringList(destinations.keys());
+}
+
+void CommandRibbon::resizeEvent(QResizeEvent *event)
+{
+  QToolBar::resizeEvent(event);
+  search->setVisible(width() >= 1130 || search->hasFocus());
+}
+
 CommandRibbon::CommandRibbon(QMainWindow &window, const std::vector<QAction *> &quickActions,
                              const std::vector<Page> &pages, QAction *about)
   : QToolBar(tr("Commands"), &window), window(window)
 {
   setObjectName("commandRibbon");
+  // Keep the native palette for inputs and menus. The selected tab, command
+  // toggles and keyboard focus use the desktop's highlight colour.
+  setStyleSheet(R"(
+    QToolBar#commandRibbon { border: 0; padding: 0; spacing: 0; background: palette(window); }
+    #ribbonTabs::tab { background: transparent; padding: 9px 13px 8px; border-bottom: 3px solid transparent; }
+    #ribbonTabs::tab:hover { background: palette(alternate-base); }
+    #ribbonTabs::tab:selected { background: palette(base); border-bottom-color: palette(highlight); font-weight: bold; }
+    #ribbonSearch { border: 1px solid palette(midlight); border-radius: 6px; padding: 5px 8px; background: palette(base); }
+    #ribbonSearch:focus { border-color: palette(highlight); }
+    #ribbonContent { background: palette(base); }
+    QWidget[section="true"] { border-right: 1px solid palette(midlight); }
+    QLabel[caption="true"] { font-weight: 600; color: palette(text); padding: 1px 5px; }
+    QToolButton[command="true"] { border: 1px solid transparent; border-radius: 5px; padding: 3px 6px; }
+    QToolButton[large="true"] { padding: 4px 9px; min-width: 62px; }
+    QToolButton[dense="true"] { padding: 0px 4px; }
+    QToolButton[command="true"]:hover { background: palette(alternate-base); border-color: palette(mid); }
+    QToolButton[command="true"]:checked { background: palette(alternate-base); border-color: palette(highlight); }
+    QToolButton[command="true"]:pressed { background: palette(midlight); }
+    QToolButton[command="true"]:focus { border: 2px solid palette(highlight); }
+    #ribbonResizeHandle { background: palette(window); border: 0; border-top: 1px solid palette(midlight); }
+    #ribbonResizeHandle:hover, #ribbonResizeHandle:focus { background: palette(highlight); }
+  )");
   setMovable(false);
   setFloatable(false);
   setAllowedAreas(Qt::TopToolBarArea);
@@ -33,14 +233,21 @@ CommandRibbon::CommandRibbon(QMainWindow &window, const std::vector<QAction *> &
   auto *header = new QHBoxLayout;
   header->setSpacing(2);
   layout->addLayout(header);
-  for(auto *action : quickActions) header->addWidget(button(action, panel, true));
+  for(auto *action : quickActions) {
+    window.addAction(action);
+    header->addWidget(commandButton(action, panel, ButtonStyle::Quick));
+  }
+  if(!quickActions.empty()) header->addSpacing(12);
   tabs = new QTabBar(panel);
   tabs->setObjectName("ribbonTabs");
   tabs->setAccessibleName(tr("Command categories"));
   tabs->setExpanding(false);
+  tabs->setDrawBase(false);
   tabs->setUsesScrollButtons(true);
-  header->addWidget(tabs);
-  header->addStretch();
+  header->addWidget(tabs, 1);
+  setupSearch(panel);
+  header->addWidget(search);
+  header->addSpacing(6);
 
   auto *menu = new QMenu(this);
   collapsed = menu->addAction(tr("Collapse ribbon"));
@@ -49,7 +256,7 @@ CommandRibbon::CommandRibbon(QMainWindow &window, const std::vector<QAction *> &
   collapsed->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F1));
   collapsed->setToolTip(tr("Show only the tab row. Select a tab to expand the commands. Ctrl+F1 toggles this setting."));
   window.addAction(collapsed);
-  collapseButton = button(collapsed, panel);
+  collapseButton = commandButton(collapsed, panel, ButtonStyle::Quick);
   collapseButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
   header->addWidget(collapseButton);
   classic = menu->addAction(tr("Classic menus"));
@@ -71,7 +278,7 @@ CommandRibbon::CommandRibbon(QMainWindow &window, const std::vector<QAction *> &
   body->setObjectName("ribbonPages");
   layout->addWidget(body);
   for(const auto &page : pages) appendPage(page);
-  defaultBodyHeight = qMax(112, fontMetrics().height() * 3 + 55);
+  defaultBodyHeight = qMax(112, fontMetrics().height() * 3 + 68);
   resizeBody(QSettings().value("interface/ribbonHeight", defaultBodyHeight).toInt(), false);
   auto *grip = new QFrame(panel);
   resizeHandle = grip;
@@ -130,6 +337,13 @@ void CommandRibbon::resizeBody(int height, bool save)
 
 bool CommandRibbon::eventFilter(QObject *object, QEvent *event)
 {
+  if(object == search) {
+    if(event->type() == QEvent::FocusIn) refreshSearch();
+    if(event->type() == QEvent::FocusOut && width() < 1130) search->hide();
+    if(event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+      search->clear(); tabs->setFocus(); return true;
+    }
+  }
   if(object == resizeHandle) {
     if(event->type() == QEvent::MouseButtonDblClick) {
       if(static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
@@ -165,69 +379,6 @@ void CommandRibbon::showPage(int index)
   tabs->setCurrentIndex(index);
 }
 
-QToolButton *CommandRibbon::button(QAction *action, QWidget *parent, bool quick)
-{
-  window.addAction(action);
-  auto *result = new QToolButton(parent);
-  result->setDefaultAction(action);
-  result->setToolButtonStyle(quick ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-  result->setIconSize(QSize(16, 16)); result->setAutoRaise(true);
-  result->setAccessibleName(action->text().remove('&'));
-  if(action->menu()) result->setPopupMode(QToolButton::InstantPopup);
-  result->setVisible(action->isVisible());
-  connect(action, &QAction::changed, result, [result, action] { result->setVisible(action->isVisible()); });
-  return result;
-}
-void CommandRibbon::appendPage(const Page &page, const QString &context)
-{
-  PageRecord record{page.id.isEmpty() ? QString(page.title).remove('&') : page.id, context, {}, {}};
-  tabs->addTab(page.title);
-    auto *content = new QWidget;
-    auto *row = new QHBoxLayout(content);
-    row->setContentsMargins(0, 2, 0, 0);
-    row->setSpacing(6);
-    for(const auto &group : page.groups) {
-      if(row->count()) {
-        auto *line = new QFrame(content);
-        line->setFrameShape(QFrame::VLine);
-        row->addWidget(line);
-      }
-      auto *groupLayout = new QVBoxLayout;
-      groupLayout->setSpacing(1);
-      auto *commands = new QGridLayout;
-      commands->setSpacing(1);
-      int index = 0;
-      int commandHeight = 0;
-      for(auto *action : group.actions) {
-        auto *tool = button(action, content);
-        commandHeight = qMax(commandHeight, tool->sizeHint().height());
-        commands->addWidget(tool, index % 2, index / 2, Qt::AlignLeft);
-        ++index;
-      }
-      commands->setRowMinimumHeight(0, commandHeight);
-      commands->setRowMinimumHeight(1, commandHeight);
-      if(!group.actions.empty()) groupLayout->addLayout(commands, 1); else delete commands;
-      if(group.controls) {
-        record.controls.push_back({group.controls, group.controls->parentWidget()});
-        groupLayout->addWidget(group.controls); group.controls->show();
-      }
-      auto *caption = new QLabel(group.title, content);
-      caption->setAlignment(Qt::AlignCenter);
-      auto font = caption->font();
-      if(font.pointSizeF() > 0) font.setPointSizeF(font.pointSizeF() * 0.85);
-      caption->setFont(font);
-      if(!group.title.isEmpty()) groupLayout->addWidget(caption); else delete caption;
-      row->addLayout(groupLayout);
-    }
-    row->addStretch();
-    auto *scroll = new QScrollArea(body);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    scroll->setWidget(content);
-    body->addWidget(scroll);
-  record.widget = scroll; records.push_back(record);
-}
 void CommandRibbon::showPage(const QString &id)
 {
   for(unsigned i = 0; i < records.size(); ++i)
