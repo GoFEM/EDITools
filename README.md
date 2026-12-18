@@ -14,6 +14,7 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 - [Review transfer functions](docs/getting-started.md#transfer-function-view) alongside a sortable station table and a shared map. Open named analysis tabs and adjust the active view from the [ribbon](docs/getting-started.md#command-ribbon). Press **Ctrl+K** to find a command or setting.
 - [Edit and mask data](docs/editing.md) with paired XY/XX and YX/YY edits, optional impedance and phase-tensor links, automatic previews and undo.
+- [Review errors by period](docs/editing.md#error-floors-and-large-errors) and preview how a minimum or an optional upper cutoff affects impedance and tipper uncertainties.
 - [Compare responses](docs/analysis.md), inspect neighbouring stations and review RMS residuals.
 - [Map phase tensors and induction arrows](docs/maps.md) over geographic layers or downloaded terrain.
 - [Draw a profile](docs/profiles.md) to inspect pseudosections, plot strike roses or extract stations.
@@ -22,9 +23,9 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 ## Portable packages
 
-**Upgrading from v1.0** — EDITools v1.1 opens older projects and saves them
-in format 11. Keep a copy of the original `.mtd` file if you still use v1.0.
-That release cannot open files saved by v1.1.
+**Project compatibility** — EDITools v1.2 opens projects from Windows x64 and
+Linux x86-64. It saves format 11, the same format as v1.1. Keep a copy of
+your original `.mtd` files if you still use v1.0, which cannot open format 11.
 
 Extract the entire package before starting `EDITools` on Linux or `EDITools.exe`
 on Windows. No compiler, Python or separate Qt installation is needed. Linux
@@ -70,7 +71,7 @@ See the [development guide](docs/development.md) for the repository layout, view
 lifecycle, shared map and ribbon ownership, saved-state conventions, and checks.
 
 For pinned environments, checksums and distribution instructions, see
-[Rebuilding v1.1](docs/development.md#rebuilding-v11) and
+[Rebuilding v1.2](docs/development.md#rebuilding-v12) and
 [Building portable packages](docs/development.md#building-portable-packages).
 
 ## Contributing
