@@ -1,4 +1,5 @@
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/SurveyMapPlot.h"
 #include "ui/plots/PlotColorMaps.h"
 #include "ui/FileLabels.h"
 #include "ui/analysis/FitStatisticsWindow.h"
@@ -170,8 +171,8 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   };
   addLimits("fitMapRange", mapLimits);
   addLimits("fitHeatRange", heatLimits);
-  mapA = makePlot("fitMapA", tr("Station nRMS"), "", "");
-  mapB = makePlot("fitMapB", tr("Station nRMS"), "", "");
+  mapA = makePlot<SurveyMapPlot>("fitMapA", tr("Station nRMS"), "", "");
+  mapB = makePlot<SurveyMapPlot>("fitMapB", tr("Station nRMS"), "", "");
   backgroundA = new MapBackground(mapA); backgroundB = new MapBackground(mapB);
   auto *layers = MapBackground::button(this, backgroundA->layers(), [this](int mask) {
     backgroundA->setLayers(mask); backgroundB->setLayers(mask); mapA->replot(); mapB->replot();
@@ -180,17 +181,6 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
   heatB = makePlot("fitHeatmapB", tr("Station / period nRMS"), tr("Period (s)"), tr("Station"));
   mapScaleA = colorScale(mapA); mapScaleB = colorScale(mapB);
   heatScaleA = colorScale(heatA); heatScaleB = colorScale(heatB);
-  for(auto *plot: {mapA, mapB})
-    connect(plot, &QCustomPlot::afterLayout, this, [plot] {
-      // Keep distances to scale on screen and in exported pages, expanding
-      // whichever range needs room so a narrow survey is never clipped.
-      const double width = plot->axisRect()->width(), height = plot->axisRect()->height();
-      if(width <= 0 || height <= 0) return;
-      if(plot->xAxis->range().size() / width > plot->yAxis->range().size() / height)
-        plot->yAxis->setScaleRatio(plot->xAxis);
-      else
-        plot->xAxis->setScaleRatio(plot->yAxis);
-    });
   auto *heatmaps = new QWidget(tabs);
   auto *heatLayout = new QHBoxLayout(heatmaps);
   heatLayout->addWidget(heatA); heatLayout->addWidget(heatB);
@@ -238,10 +228,11 @@ FitStatisticsWindow::FitStatisticsWindow(QWidget *parent, std::function<void()> 
 
 }
 
-QCustomPlot *FitStatisticsWindow::makePlot(const QString &name, const QString &title,
-                                         const QString &x, const QString &y)
+template<class Plot>
+Plot *FitStatisticsWindow::makePlot(const QString &name, const QString &title,
+                                   const QString &x, const QString &y)
 {
-  auto *plot = new QCustomPlot(this);
+  auto *plot = new Plot(this);
   plot->setObjectName(name);
   plot->setMinimumSize(260, 210);
   plot->plotLayout()->insertRow(0);
@@ -541,7 +532,7 @@ QCPColorGradient FitStatisticsWindow::spatialGradient() const
   return reverseColors->isChecked() ? colors.inverted() : colors;
 }
 
-void FitStatisticsWindow::drawMap(QCustomPlot *plot, QCPColorScale *scale, int response, const QCPRange &range)
+void FitStatisticsWindow::drawMap(SurveyMapPlot *plot, QCPColorScale *scale, int response, const QCPRange &range)
 {
   clear(plot);
   auto colors = spatialGradient();
@@ -568,8 +559,7 @@ void FitStatisticsWindow::drawMap(QCustomPlot *plot, QCPColorScale *scale, int r
     label->setFont(QFont(font().family(), 7));
     label->setPadding(QMargins(3, 0, 0, 2));
   }
-  plot->rescaleAxes();
-  plot->xAxis->scaleRange(1.15); plot->yAxis->scaleRange(1.15);
+  plot->fitStations();
   plot->replot();
 }
 
@@ -667,4 +657,5 @@ void FitStatisticsWindow::savePdf()
     }
   }
   painter.end();
+  mapA->replot(); mapB->replot();
 }

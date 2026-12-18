@@ -15,6 +15,7 @@
 
 class QPushButton;
 class MapBackground;
+class SurveyMapPlot;
 class QTableWidget;
 
 class PeriodMapWindow : public WorkspaceView
@@ -52,7 +53,6 @@ private:
   void drawEllipse(const Site &site, const MTMapData::PhaseTensor &tensor, double period,
                    QCPColorGradient &colors, const QCPRange &range);
   void drawArrow(const Site &site, const std::array<double, 2> &vector, bool imaginary, double period);
-  void extendBounds(const QPointF &point);
   void selectStations(const QRect &rectangle, bool multiple, bool drag);
   void updateSelection(bool replot = true);
   void setSelectedMasks(bool enabled);
@@ -65,15 +65,13 @@ private:
   QComboBox *dataset, *period, *convention, *colorBy, *colorMap;
   QCheckBox *names, *tensors, *realArrows, *imagArrows, *reverseColors;
   QDoubleSpinBox *tolerance, *ellipseSize, *arrowSize, *arrowWidth, *colorMin, *colorMax;
-  QCustomPlot *plot;
+  SurveyMapPlot *plot;
   QTableWidget *detailsTable = nullptr;
   SurveyCoordinates renderedCoordinates;
   MapBackground *background;
   QCPColorScale *colorScale;
   QCPTextElement *title, *note;
   QLabel *summary;
-  QCPRange boundsX, boundsY;
-  bool haveBounds = false, geometryChanged = true;
   bool linkTensorMasks = true;
   QCPItemLine *referenceArrow = nullptr;
   std::function<void()> observationsChanged;

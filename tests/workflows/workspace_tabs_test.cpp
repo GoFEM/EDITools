@@ -156,6 +156,57 @@ void mask_settings(const QString &directory)
         "Project without workspace inherited previous auto-mask settings");
 }
 
+void inactive_maps(const QString &directory)
+{
+  const auto path = directory + "/inactive-maps.mtd";
+  const auto a = directory + "/MapA.edi", b = directory + "/MapB.edi";
+  write_edi(a, {1., .1}); write_edi(b, {1., .1});
+  auto survey = std::make_shared<MTSurveyData>("Inactive maps");
+  std::vector<std::string> files{a.toStdString(), b.toStdString()};
+  survey->load_from_edi(files);
+  // Both stations lie on the central meridian, so all eastings are equal.
+  survey->get_station_data("MapB").set_position({55.02, 9., 100.});
+  write_project(path, survey);
+  MainWindow window;
+  window.openProject(path); window.showNormal(); window.resize(1450, 950);
+  auto *tabs = widget<WorkspaceTabs>(window, "workspaceTabs");
+  for(const auto *action: {"actionPeriod_maps", "actionFit_statistics", "actionImpedance_validity"}) {
+    widget<QAction>(window, action)->trigger();
+    QApplication::processEvents();
+  }
+  tabs->setCurrentIndex(0);
+  widget<QComboBox>(window, "mapCoordinateSwitch")->setCurrentIndex(1);
+  widget<QCheckBox>(window, "mapCenterUtm")->setChecked(true);
+  // Save without ever refreshing either inactive map in the new frame.
+  tabs->setCurrentIndex(3);
+  widget<QAction>(window, "actionSave_project")->trigger();
+  window.openProject(path);
+  QApplication::processEvents();
+  check(tabs->count() == 4 && tabs->currentIndex() == 3, "Missing saved inactive maps");
+  for(int index: {1, 2}) {
+    auto *view = dynamic_cast<WorkspaceView *>(tabs->widget(index));
+    check(view && view->centralMapCoordinates().centered, "Reopened map lost the survey origin");
+    tabs->setCurrentWidget(view);
+    for(int i = 0; i < view->centralMaps().size(); ++i) {
+      if(i) widget<QComboBox>(*view, "sharedMapChoice")->setCurrentIndex(i);
+      QApplication::processEvents();
+      auto *plot = qobject_cast<QCustomPlot *>(view->centralMap());
+      check(plot && plot->isVisible(), "Reopened map is hidden");
+      const auto x = plot->xAxis->range(), y = plot->yAxis->range();
+      check(x.size() < 30. && y.size() < 30., "Hidden map layout expanded the restored survey");
+      for(const auto &point: view->centralMapCoordinates().transform(survey->geographic_locations()))
+        check(x.contains(point[1] / 1000.) && y.contains(point[0] / 1000.),
+              "Changing the origin with an inactive map hid stations on reopen");
+      for(int pass = 0; pass < 3; ++pass) {
+        tabs->setCurrentIndex(3); QApplication::processEvents();
+        tabs->setCurrentWidget(view); QApplication::processEvents();
+      }
+      checkNear(plot->xAxis->range().size(), x.size());
+      checkNear(plot->yAxis->range().size(), y.size());
+    }
+  }
+}
+
 void workspace_tabs(const QString &directory)
 {
   const auto path = directory + "/workspace.mtd";
@@ -326,5 +377,6 @@ void runTest(const QString &directory)
 {
   unsaved_project(directory);
   mask_settings(directory);
+  inactive_maps(directory);
   workspace_tabs(directory);
 }

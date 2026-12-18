@@ -1,4 +1,5 @@
 #include "ui/workspace/WorkspaceView.h"
+#include "ui/maps/SurveyMapPlot.h"
 #include "qcustomplot.h"
 #include <QCheckBox>
 #include <QComboBox>
@@ -14,6 +15,16 @@
 #include <cmath>
 
 namespace {
+// A background tab may still be showing the previous survey origin. Record
+// the coordinates it actually rendered, even if the survey has since changed.
+QJsonArray mapFrame(QWidget *content) {
+  const auto *view = dynamic_cast<WorkspaceView *>(content);
+  if (!view)
+    return {};
+  const auto c = view->centralMapCoordinates();
+  return {c.utm, c.zone, c.north, c.origin_easting, c.origin_northing};
+}
+
 QList<QCustomPlot *> plotsFor(QWidget *content) {
   auto plots = content->findChildren<QCustomPlot *>();
   if (auto *view = dynamic_cast<WorkspaceView *>(content))
@@ -74,9 +85,15 @@ QJsonObject WorkspaceView::savePlotRanges(QWidget *content) {
   for (auto *plot : plotsFor(content))
     if (!plot->objectName().isEmpty()) {
       QJsonArray rects;
-      for (auto *rect : plot->axisRects()) {
-        const auto x = rect->axis(QCPAxis::atBottom)->range(), y = rect->axis(QCPAxis::atLeft)->range();
-        rects.append(QJsonArray{x.lower, x.upper, y.lower, y.upper});
+      if (auto *map = dynamic_cast<SurveyMapPlot *>(plot)) {
+        const auto area = map->requestedExtent();
+        rects.append(QJsonArray{area.x.lower, area.x.upper, area.y.lower, area.y.upper});
+        result["mapFrame"] = mapFrame(content);
+      } else {
+        for (auto *rect : plot->axisRects()) {
+          const auto x = rect->axis(QCPAxis::atBottom)->range(), y = rect->axis(QCPAxis::atLeft)->range();
+          rects.append(QJsonArray{x.lower, x.upper, y.lower, y.upper});
+        }
       }
       result[plot->objectName()] = rects;
     }
@@ -90,6 +107,20 @@ void WorkspaceView::restorePlotRanges(QWidget *content, const QJsonObject &state
       const auto values = rects[i].toArray();
       if (values.size() != 4)
         continue;
+      if (auto *map = dynamic_cast<SurveyMapPlot *>(plot)) {
+        if (state.contains("mapFrame") && state["mapFrame"].toArray() != mapFrame(content))
+          continue;
+        // Legacy ranges have no frame. Restore both axes together only if
+        // at least one station would be in view, otherwise retain the fit.
+        const double left = values[0].toDouble(NAN), right = values[1].toDouble(NAN);
+        const double bottom = values[2].toDouble(NAN), top = values[3].toDouble(NAN);
+        if (left < right && bottom < top && QCPRange::validRange(left, right) && QCPRange::validRange(bottom, top)) {
+          const SurveyMapPlot::Extent area{{left, right}, {bottom, top}};
+          if (map->containsStation(area))
+            map->setExtent(area);
+        }
+        continue;
+      }
       for (int j = 0; j < 2; ++j) {
         const double lo = values[j * 2].toDouble(), hi = values[j * 2 + 1].toDouble();
         auto *axis = plot->axisRect(i)->axis(j == 0 ? QCPAxis::atBottom : QCPAxis::atLeft);

@@ -74,9 +74,15 @@ is performed.
 
 Maps use WGS84 / UTM with equal horizontal and vertical scales, incorporating
 the survey's chosen zone and origin. Glyph directions account for the difference
-between true north and grid north. Pan and zoom, use **Fit view** to frame the
-station locations, and **Save PDF…** to export. Map controls survive data refresh
-with the project.
+between true north and grid north. Use **Map tools → Fit view** to bring all
+station locations back into view, and **Save PDF…** to export.
+
+Period and station RMS maps keep your zoom when you switch tabs or resize the
+window. When a project opens, EDITools fits the survey if the saved map uses a
+different coordinate system or origin, or if its bounds exclude every station.
+Otherwise it restores the saved area, including a close-up of one station.
+Opening an older project with an empty map leaves the file unchanged. Save the
+project to keep the corrected view.
 
 The tensor geometry follows
 [Caldwell et al. (2004)](https://doi.org/10.1111/j.1365-246X.2004.02281.X).

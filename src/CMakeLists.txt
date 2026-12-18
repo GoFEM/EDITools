@@ -126,6 +126,8 @@ add_library(editools_ui STATIC
   ui/maps/OsmTiles.cpp
   ui/maps/OsmTiles.h
   ui/maps/SharedMapInteraction.h
+  ui/maps/SurveyMapPlot.cpp
+  ui/maps/SurveyMapPlot.h
   ui/maps/TopographyLayer.cpp
   ui/maps/TopographyLayer.h
   ui/masking/AutoMaskJob.cpp

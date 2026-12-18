@@ -1,4 +1,5 @@
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/SurveyMapPlot.h"
 #include <QTableWidget>
 #include <QHeaderView>
 #include "ui/plots/PlotColorMaps.h"
@@ -117,7 +118,7 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   selectionSummary = new QLabel(this); selectionSummary->setObjectName("mapSelectionSummary");
   selectionSummary->setWordWrap(false);
 
-  plot = new QCustomPlot(this); plot->setObjectName("periodMapPlot");
+  plot = new SurveyMapPlot(this); plot->setObjectName("periodMapPlot");
   background = new MapBackground(plot);
   auto *backgroundLayers = MapBackground::button(this, background->layers(), [this](int mask) { background->setLayers(mask); plot->replot(); });
   plot->setMinimumSize(650, 450);
@@ -186,9 +187,6 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   connect(plot, &QCustomPlot::afterLayout, this, [this] {
     const double width = plot->axisRect()->width(), height = plot->axisRect()->height();
     if(width <= 0. || height <= 0.) return;
-    if(plot->xAxis->range().size() / width > plot->yAxis->range().size() / height)
-      plot->yAxis->setScaleRatio(plot->xAxis);
-    else plot->xAxis->setScaleRatio(plot->yAxis);
     if(referenceArrow) {
       const auto start = referenceArrow->start->pixelPosition();
       referenceArrow->end->setCoords(plot->xAxis->pixelToCoord(start.x()) + .5 * arrowSize->value(),
@@ -239,7 +237,8 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
                {{tr("Color by"), colorBy}, {tr("Colormap"), colorMap}, {tr("Min"), colorMin}, {tr("Max"), colorMax}, reverseColors});
   setExportButton("pdf", pdf);
   updateSelectionMode();
-  setStateRefresh([this, updateSelectionMode] { updateSelectionMode(); updatePeriods(); updateMap(); });
+  // Fit first so missing or obsolete saved ranges have a usable fallback.
+  setStateRefresh([this, updateSelectionMode] { updateSelectionMode(); updatePeriods(); updateMap(true); });
 
 }
 
@@ -352,7 +351,7 @@ void PeriodMapWindow::setData(const std::shared_ptr<MTSurveyData> &data,
     plot->xAxis->setLabel({});
     plot->yAxis->setLabel({});
   }
-  geometryChanged = sites.size() != previousSites.size();
+  bool geometryChanged = sites.size() != previousSites.size();
   for(auto it = selectedStations.begin(); it != selectedStations.end();) {
     if(std::none_of(sites.begin(), sites.end(), [&](const Site &site) { return site.name == *it; }))
       it = selectedStations.erase(it);
@@ -414,13 +413,6 @@ void PeriodMapWindow::resetColorRange()
 bool PeriodMapWindow::impedanceColors() const { return colorBy->currentData().isValid(); }
 bool PeriodMapWindow::resistivityColors() const { return colorBy->currentData(Qt::UserRole + 1).toBool(); }
 
-void PeriodMapWindow::extendBounds(const QPointF &point)
-{
-  if(!haveBounds) { boundsX = QCPRange(point.x(), point.x()); boundsY = QCPRange(point.y(), point.y()); haveBounds = true; }
-  boundsX.lower = std::min(boundsX.lower, point.x()); boundsX.upper = std::max(boundsX.upper, point.x());
-  boundsY.lower = std::min(boundsY.lower, point.y()); boundsY.upper = std::max(boundsY.upper, point.y());
-}
-
 void PeriodMapWindow::drawEllipse(const Site &site, const MTMapData::PhaseTensor &tensor, double actualPeriod,
                                    QCPColorGradient &colors, const QCPRange &range)
 {
@@ -471,7 +463,7 @@ void PeriodMapWindow::updateMap(bool fit)
 
   referenceArrow = nullptr;
   selectionGraph = nullptr;
-  plot->clearPlottables(); plot->clearItems(); haveBounds = false;
+  plot->clearPlottables(); plot->clearItems();
   auto colors = PlotColorMaps::gradient(colorMap->currentText());
   if(reverseColors->isChecked()) colors = colors.inverted();
   const QCPRange range(colorMin->value(), colorMax->value());
@@ -486,7 +478,6 @@ void PeriodMapWindow::updateMap(bool fit)
   unsigned nTensor = 0, nReal = 0, nImag = 0, nScalar = 0, matchingPeriods = 0;
   QVector<double> stationX, stationY;
   for(auto &site: sites) {
-    extendBounds(site.position);
     stationX.push_back(site.position.x()); stationY.push_back(site.position.y());
     site.details = QString::fromStdString(site.name);
     const auto *station = data && data->is_station_present(site.name) ? &data->get_station_data(site.name) : nullptr;
@@ -666,16 +657,8 @@ void PeriodMapWindow::setSelectedMasks(bool enabled)
 
 void PeriodMapWindow::fitView()
 {
-  if(haveBounds) {
-    // Fit station positions, not data-dependent glyph extents. A size-based
-    // margin also keeps an isolated station's ellipse and reference scale visible.
-    const double span = std::max({boundsX.size(), boundsY.size(), .1});
-    const double margin = std::max({.08 * span, .6 * ellipseSize->value(), .6 * arrowSize->value()});
-    plot->xAxis->setRange(boundsX.lower - margin, boundsX.upper + margin);
-    plot->yAxis->setRange(boundsY.lower - margin, boundsY.upper + margin);
-  } else {
-    plot->xAxis->setRange(-1., 1.); plot->yAxis->setRange(-1., 1.);
-  }
+  // Leave room for an isolated station's ellipse and reference scale.
+  plot->fitStations(.6 * std::max(ellipseSize->value(), arrowSize->value()));
   plot->replot();
 }
 
@@ -741,7 +724,6 @@ void PeriodMapWindow::savePdf()
   auto path = QFileDialog::getSaveFileName(this, tr("Save period map"), exportName("pdf"), tr("PDF (*.pdf)"));
   if(path.isEmpty()) return;
   if(!path.endsWith(".pdf", Qt::CaseInsensitive)) path += ".pdf";
-  const auto x = plot->xAxis->range(), y = plot->yAxis->range();
   if(!plot->savePdf(path, 1100, 900)) QMessageBox::warning(this, tr("Save period map"), tr("Cannot write the PDF file."));
-  plot->xAxis->setRange(x); plot->yAxis->setRange(y); plot->replot();
+  plot->replot();
 }

@@ -12,6 +12,7 @@
 #include <memory>
 
 class MapBackground;
+class SurveyMapPlot;
 
 class FitStatisticsWindow : public WorkspaceView
 {
@@ -42,8 +43,9 @@ private:
   void applyAxisRanges();
   QCPColorGradient spatialGradient() const;
   std::vector<int> enabled() const;
-  QCustomPlot *makePlot(const QString &name, const QString &title, const QString &x, const QString &y);
-  void drawMap(QCustomPlot *plot, QCPColorScale *scale, int response, const QCPRange &range);
+  template<class Plot = QCustomPlot>
+  Plot *makePlot(const QString &name, const QString &title, const QString &x, const QString &y);
+  void drawMap(SurveyMapPlot *plot, QCPColorScale *scale, int response, const QCPRange &range);
   void drawHeatmap(QCustomPlot *plot, QCPColorScale *scale, int response, const QCPRange &range);
 
   struct AxisOptions {
@@ -66,7 +68,8 @@ private:
   std::map<QString, std::array<AxisOptions, 2>> axisOptions;
   QLabel *summary;
   QCustomPlot *overall, *periods, *histogram, *components, *stations;
-  QCustomPlot *mapA, *mapB, *heatA, *heatB;
+  SurveyMapPlot *mapA, *mapB;
+  QCustomPlot *heatA, *heatB;
   MapBackground *backgroundA, *backgroundB;
   SurveyCoordinates renderedCoordinates;
   QCPColorScale *mapScaleA, *mapScaleB, *heatScaleA, *heatScaleB;

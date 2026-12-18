@@ -6,6 +6,7 @@
 #include "ui/SurveyReport.h"
 #include <QDataStream>
 #include <QDir>
+#include <QJsonArray>
 #include <iomanip>
 #include <boost/archive/binary_iarchive.hpp>
 #include <boost/archive/binary_oarchive.hpp>
@@ -97,6 +98,68 @@ void map_backgrounds(const QString &directory)
   check(plot.savePdf(directory + "/geography.pdf"), "Geography PDF failed");
 }
 
+void map_viewport(const std::shared_ptr<MTSurveyData> &survey)
+{
+  PeriodMapWindow map(nullptr);
+  map.setData(survey, {});
+  map.show();
+  QApplication::processEvents();
+  auto *plot = widget<QCustomPlot>(map, "periodMapPlot");
+  const auto visible = [&] {
+    int count = 0;
+    for(const auto &point: *widget<QCPGraph>(*plot, "mapStations")->data())
+      if(plot->xAxis->range().contains(point.key) && plot->yAxis->range().contains(point.value)) ++count;
+    return count;
+  };
+  // Older projects stored just the four bounds, even if an inactive map
+  // still had absolute UTM coordinates after the survey was centred.
+  const auto x = plot->xAxis->range(), y = plot->yAxis->range();
+  const QJsonObject oldPlots{{"periodMapPlot", QJsonArray{QJsonArray{x.lower, x.upper, y.lower, y.upper}}}};
+  survey->set_coordinates(SurveyCoordinates::calculate(survey->geographic_locations(), 32, true, true));
+  map.setData(survey, {});
+  map.restoreViewState({{"plots", oldPlots}});
+  QApplication::processEvents();
+  check(visible() == 3 && plot->property("phaseTensorCount").toInt() == 2,
+        "Legacy absolute UTM bounds hid the centred period map");
+
+  // A real zoom on one station must survive a short panel, a tall panel,
+  // a period change and a project round trip without accumulating margins.
+  const auto center = widget<QCPItemLine>(*plot, "inductionReal_A")->start->coords();
+  plot->xAxis->setRange(center.x(), .4, Qt::AlignCenter);
+  plot->yAxis->setRange(center.y(), .4, Qt::AlignCenter);
+  plot->replot();
+  const auto zoom = map.saveViewState();
+  check(visible() == 1, "Expected a zoom on one station");
+  const auto viewport = plot->viewport();
+  for(int i = 0; i < 3; ++i) {
+    plot->setViewport(QRect(0, 0, 1200, 160)); plot->replot();
+    plot->setViewport(QRect(0, 0, 420, 950)); plot->replot();
+  }
+  plot->setViewport(viewport); plot->replot();
+  widget<QPushButton>(map, "mapNextPeriod")->click();
+  check(visible() == 1 && map.saveViewState()["plots"] == zoom["plots"],
+        "Layout changes or period navigation expanded a deliberate map zoom");
+  widget<QPushButton>(map, "mapFitView")->click();
+  check(visible() == 3, "Fit view did not recover all stations");
+  map.restoreViewState(zoom);
+  QApplication::processEvents();
+  check(visible() == 1, "Restoring a valid partial map reset the zoom");
+  checkNear(plot->xAxis->range().center(), center.x());
+  checkNear(plot->yAxis->range().center(), center.y());
+  checkNear(plot->xAxis->range().size() / plot->axisRect()->width(),
+            plot->yAxis->range().size() / plot->axisRect()->height());
+
+  // A small origin shift still leaves a station inside the previous zoom.
+  // New snapshots identify the old frame even in this overlapping case.
+  auto shifted = survey->coordinates();
+  shifted.origin_easting += 50.;
+  survey->set_coordinates(shifted);
+  map.setData(survey, {});
+  map.restoreViewState(zoom);
+  QApplication::processEvents();
+  check(visible() == 3, "Reused a close-up from a different UTM origin");
+}
+
 void period_maps(const QString &directory)
 {
   MTMapData::PhaseTensor tensor;
@@ -137,6 +200,7 @@ void period_maps(const QString &directory)
   survey->get_station_data("A").set_position({{55., 9., 100.}});
   survey->get_station_data("B").set_position({{55.01, 9., 100.}});
   survey->get_station_data("C").set_position({{55., 9.02, 100.}});
+  map_viewport(std::make_shared<MTSurveyData>(*survey));
   std::map<std::string, MTSurveyData> responses;
   responses[responsePath.toStdString()].load_from_gofem(responsePath.toStdString());
 
