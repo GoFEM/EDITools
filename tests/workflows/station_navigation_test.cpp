@@ -1,8 +1,33 @@
 #include "UiFixtures.h"
+#include "app/StationNavigator.h"
 #include "ui/workspace/WorkspaceTabs.h"
+#include <QListWidget>
 
 namespace {
 using namespace UiFixtures;
+
+void station_name_width(const QString &directory)
+{
+  const auto file = directory + "/station-name.gofem";
+  const QString station = "MT_section_024_prepared";
+  write(file, "RealZxy 1 Plane_wave " + station.toStdString() + " .001 .0001\n");
+  MTSurveyData survey;
+  survey.load_from_gofem(file.toStdString());
+  QTreeWidget list;
+  StationNavigator nav(&list);
+  nav.rebuild(survey, false);
+  list.resize(900, 200);
+  list.show();
+  QApplication::processEvents();
+  check(list.columnWidth(0) > list.fontMetrics().horizontalAdvance(station) &&
+        list.columnViewportPosition(3) + list.columnWidth(3) <= list.viewport()->width(),
+        "Long station names were truncated despite spare table space");
+  list.setColumnWidth(0, 130);
+  list.resize(760, 200);
+  nav.rebuild(survey, true);
+  QApplication::processEvents();
+  check(list.columnWidth(0) == 130, "Automatic sizing overrode a manual station column width");
+}
 
 void station_selection_edits(const QString &directory)
 {
@@ -77,6 +102,65 @@ void station_selection_edits(const QString &directory)
   check(masked(restored, "A") == 1 && masked(restored, "C") == 1 && masked(restored, "B") == 0, "Project lost group masking");
 }
 
+void analysis_navigation(MainWindow &window)
+{
+  auto *tabs = widget<WorkspaceTabs>(window, "workspaceTabs");
+  auto *list = widget<QTreeWidget>(window, "stationList");
+  const auto open = [&](const char *action) {
+    widget<QAction>(window, action)->trigger();
+    return tabs->currentWidget();
+  };
+  select_station(window, "C");
+  list->findItems("A", Qt::MatchExactly).front()->setSelected(true);
+  auto *validity = open("actionImpedance_validity");
+  check(widget<QLabel>(*validity, "validityStation")->text() == "C" && list->selectedItems().size() == 2,
+        "Rho+ did not use the current station in a sorted multiple selection");
+  auto *copy = open("actionDuplicate_view");
+  check(copy != validity && list->selectedItems().size() == 2, "Duplicating Rho+ changed the main selection");
+  widget<QAction>(window, "actionAuto_mask_previous")->trigger();
+  check(widget<QLabel>(*copy, "validityStation")->text() == "B", "Rho+ ignored sorted keyboard navigation");
+  tabs->setCurrentWidget(validity);
+  check(widget<QLabel>(*validity, "validityStation")->text() == "B", "Duplicate tabs disagreed on the current station");
+
+  auto *polarity = open("actionPolarity_review");
+  auto *stations = widget<QTableWidget>(*polarity, "polarityStations");
+  auto *reverse = widget<QCheckBox>(*polarity, "polarityEx");
+  auto *apply = widget<QPushButton>(*polarity, "polarityApply");
+  check(stations->currentItem() && stations->currentItem()->text() == "B", "Polarity opened on a different station");
+  reverse->setChecked(true);
+  check(apply->isEnabled(), "Polarity preview did not start");
+  select_station(window, "C");
+  check(stations->currentItem()->text() == "C" && !reverse->isChecked() && !apply->isEnabled(),
+        "Polarity carried a reversal to a different station");
+  list->setCurrentItem(nullptr);
+  widget<QDoubleSpinBox>(*polarity, "polarityRadius")->setValue(120.);
+  check(stations->currentRow() == -1 && !reverse->isEnabled(), "Polarity reselected a station after clearing the main list");
+  stations->setCurrentCell(stations->findItems("A", Qt::MatchExactly).front()->row(), 2);
+  check(list->currentItem()->text(0) == "A", "A polarity result row did not navigate the main station table");
+
+  auto *layout = open("actionPeriod_layout");
+  widget<QComboBox>(*layout, "layoutGridMode")->setCurrentIndex(1);
+  auto *reference = widget<QLabel>(*layout, "layoutReference");
+  check(reference->text() == "A", "Resampling ignored the current reference");
+  widget<QPushButton>(*layout, "layoutPreview")->click();
+  auto *report = widget<QPushButton>(*layout, "layoutExportReport");
+  check(report->isEnabled(), "Reference grid preview missing");
+  select_station(window, "B");
+  check(reference->text() == "B" && !report->isEnabled(), "Resampling retained the old reference grid");
+
+  auto *average = open("actionSurvey_averages");
+  auto *included = widget<QListWidget>(*average, "averageStations");
+  included->item(2)->setCheckState(Qt::Unchecked);
+  select_station(window, "C");
+  check(included->currentRow() == 2 && included->item(2)->checkState() == Qt::Unchecked,
+        "Station navigation modified averaging membership");
+  tabs->setCurrentWidget(layout);
+  check(reference->text() == "C", "Returning to resampling did not pick up a new reference");
+  tabs->setCurrentWidget(validity);
+  check(widget<QLabel>(*validity, "validityStation")->text() == "C", "Rho+ did not follow navigation in another tab");
+  tabs->clearViews();
+}
+
 void station_table(const QString &directory)
 {
   const auto source = directory + "/station-table.gofem", project = directory + "/station-table.mtd";
@@ -120,6 +204,7 @@ void station_table(const QString &directory)
   check(table->currentItem()->data(1, Qt::DisplayRole).toUInt() == 6 && table->topLevelItem(0)->data(1, Qt::DisplayRole).toUInt() == 1, "Sorted period counts became stale after decimation");
   widget<QAction>(window, "actionUndo")->trigger();
   check(table->currentItem()->data(1, Qt::DisplayRole).toUInt() == 12, "Undo did not restore table period counts");
+  analysis_navigation(window);
 
   widget<QComboBox>(window, "mapCoordinateSwitch")->setCurrentIndex(1);
   auto *tabs = widget<WorkspaceTabs>(window, "workspaceTabs");
@@ -129,6 +214,19 @@ void station_table(const QString &directory)
   file_action(window, "actionLoad_project", {project});
   check(tabs->tabText(0) == "TF view" && table->selectedItems().size() == 1, "Legacy project inherited previous workspace");
   widget<QAction>(window, "actionPeriod_maps")->trigger();
+  auto *details = widget<QTableWidget>(*tabs->currentWidget(), "periodMapDetails");
+  select_station(window, "B");
+  check(details->currentRow() == 1 && details->item(1, 0)->font().bold() &&
+        !widget<QPushButton>(*tabs->currentWidget(), "mapClearSelection")->isEnabled(),
+        "Map navigation changed the masking selection");
+  select_station(window, "C");
+  check(details->currentRow() == -1, "The map kept stale details for a station without coordinates");
+  details->setCurrentCell(0, 0);
+  check(table->currentItem()->text(0) == "A" && widget<QPushButton>(*tabs->currentWidget(), "mapClearSelection")->isEnabled(),
+        "A map detail click did not navigate and select the station");
+  widget<QPushButton>(*tabs->currentWidget(), "mapClearSelection")->click();
+  check(details->selectedItems().isEmpty() && details->item(0, 0)->font().bold(),
+        "Clearing a map mask selection lost the current station or kept a stale selection");
   check(table->headerItem()->text(2) == "Easting (m)" && table->findItems("A", Qt::MatchExactly).front()->text(2).toDouble() > 1000.,
         "A missing position prevented valid stations from displaying UTM coordinates");
   check(table->findItems("C", Qt::MatchExactly).front()->text(2) == "—", "Invalid station projected on period map");
@@ -146,6 +244,7 @@ void station_table(const QString &directory)
 
 void runTest(const QString &directory)
 {
+  station_name_width(directory);
   station_table(directory);
   station_selection_edits(directory);
 }

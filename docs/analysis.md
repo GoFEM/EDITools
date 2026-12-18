@@ -100,7 +100,11 @@ can still be checked manually. This comparison does not change data or masks.
 ## Impedance validity and rho+
 
 Open **Analysis → Rho+ validity** to compare a station's measured
-apparent resistivity and phase with fitted rho+ responses. Select the station;
+apparent resistivity and phase with fitted rho+ responses. Select the station
+in the main station table. The ribbon shows its name. Changing rows clears
+the previous fit and proposed masks, then fits the new station automatically.
+**Apply masks** and **CSV** become available only for the new results.
+
 **XY / YX** shows both off-diagonal components together, with independent fits
 drawn as thin dashed lines in their component colors. The **XY** and **YX**
 checkboxes control the plots, table rows and masking scope; **Rho+** toggles the
@@ -188,8 +192,9 @@ the shared history. Navigating stations preserves undo; other edits add their ow
 ## Survey impedance averages
 
 Open **Analysis → Survey averages** to display station responses and
-their **Regional geometric mean**. Check stations in the list to include them;
-the two checkboxes above the plots control curve visibility. Disabled survey
+their **Regional geometric mean**. The list highlights the current station.
+Use its checkboxes to choose which stations contribute to the mean.
+The two checkboxes above the plots control curve visibility. Disabled survey
 stations and masked or incomplete required components cannot contribute.
 
 The response selector offers these explicitly defined quantities:
@@ -228,6 +233,8 @@ its station enable flags remain unchanged.
 
 Open **Analysis → Polarity** (or **Data → Polarity review…** in classic
 menus) to flag likely station polarity reversals relative to nearby stations.
+Choose a station in the main table or in the polarity results. Both tables
+follow the same station. Changing stations clears unapplied channel reversals.
 The table shows reversed / matched period counts for XY and YX; hover for the
 usable-period count. **No flag** means the test did not identify a sustained
 reversal, not that the station is necessarily correct.

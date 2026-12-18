@@ -1,5 +1,6 @@
 #include "ui/analysis/PeriodLayoutWindow.h"
 #include "ui/ToolTips.h"
+#include "ui/workspace/StationSelection.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -60,15 +61,14 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
 
   gridMode = new QComboBox(this); gridMode->setObjectName("layoutGridMode");
   gridMode->addItems({tr("Logarithmic grid"), tr("Reference station"), tr("Custom periods")});
-  ToolTips::set(gridMode, tr("Choose a logarithmic grid, the periods of a reference station, or a custom list in seconds. Custom periods accept spaces, commas or semicolons and are sorted and deduplicated. A logarithmic grid includes both limits; its last interval may be shorter."));
+  ToolTips::set(gridMode, tr("Choose a logarithmic grid, the periods of the current station in the main station table, or a custom list in seconds. Custom periods accept spaces, commas or semicolons and are sorted and deduplicated. A logarithmic grid includes both limits. Its last interval may be shorter."));
   minimum = new QLineEdit("0.01", this); minimum->setObjectName("layoutMinimum");
   ToolTips::set(minimum, tr("Shortest target period in seconds. Scientific notation is accepted. No values are extrapolated beyond each component’s source range."));
   maximum = new QLineEdit("1000", this); maximum->setObjectName("layoutMaximum");
   ToolTips::set(maximum, tr("Longest target period in seconds. Scientific notation is accepted. No values are extrapolated beyond each component’s source range."));
   density = new QSpinBox(this); density->setObjectName("layoutDensity"); density->setRange(1, 100); density->setValue(6);
   ToolTips::set(density, tr("Number of grid intervals per tenfold increase in period. Higher density creates more estimates, not more independent measurements."));
-  reference = new QComboBox(this); reference->setObjectName("layoutReference");
-  ToolTips::set(reference, tr("Use this station’s stored periods as the common target grid."));
+  reference = new StationSelection::Label(this, "layoutReference");
 
   custom = new QLineEdit(this); custom->setObjectName("layoutCustomPeriods");
   custom->setPlaceholderText(tr("e.g. 0.1, 1, 10"));
@@ -111,6 +111,8 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
   const QStringList headerHelp{tr("Station name."), tr("Active source samples for the selected component."), tr("Adjacent valid source periods exceeding the maximum gap ratio."), tr("Existing samples matching a target period."), tr("Interpolated values or values derived from impedance."), tr("Unavailable, masked or incomplete target samples."), tr("Whether this station is enabled; only enabled stations contribute to coverage.")};
   for(int i = 0; i < headerHelp.size(); ++i) counts->horizontalHeaderItem(i)->setToolTip(headerHelp[i]);
   counts->setEditTriggers(QAbstractItemView::NoEditTriggers); counts->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+  counts->setSelectionBehavior(QAbstractItemView::SelectRows);
+  counts->setSelectionMode(QAbstractItemView::SingleSelection);
   tabs->addTab(counts, tr("Station summary")); layout->addWidget(tabs, 1);
   sourceSummary = new QLabel(this); sourceSummary->setObjectName("layoutSourceSummary"); sourceSummary->setWordWrap(true); layout->addWidget(sourceSummary);
   sourceSummary->setToolTip(tr("Unique periods are distinct, finite, positive periods across all stations in the loaded survey, including masked samples and disabled stations. Each exact period is counted once; nearby periods are not merged. This count does not depend on the selected component. Source samples and large gaps refer to that component."));
@@ -135,7 +137,6 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
     if(survey && survey->resampling_source() && createSurvey) createSurvey(std::make_shared<MTSurveyData>(*survey->resampling_source()));
   });
   connect(gridMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { invalidate(); });
-  connect(reference, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { invalidate(); });
   for(auto *edit: {minimum, maximum, custom}) connect(edit, &QLineEdit::textChanged, this, [this] { invalidate(); });
   connect(density, QOverload<int>::of(&QSpinBox::valueChanged), this, [this] { invalidate(); });
   connect(gap, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this] { invalidate(); });
@@ -159,9 +160,10 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
   for(auto *plot: {sourcePlot, targetPlot}) connect(plot, &QCustomPlot::mouseMove, this, [this, plot](QMouseEvent *event) {
     if(!survey) return;
     const int row = std::lround(plot->yAxis->pixelToCoord(event->pos().y()));
-    if(row < 0 || row >= reference->count()) { plot->setToolTip({}); return; }
+    const auto *entry = counts->item(row, 0);
+    if(!entry) { plot->setToolTip({}); return; }
     const double x = event->pos().x();
-    QString text = reference->itemText(row);
+    QString text = entry->text();
     if(plot == targetPlot && result) {
       const auto station = text.toStdString();
       const unsigned c = component->currentData().toUInt();
@@ -204,12 +206,7 @@ void PeriodLayoutWindow::setData(const std::shared_ptr<MTSurveyData> &data)
 {
   const bool changed = survey != data;
   survey = data;
-  const auto previous = reference->currentText();
-  {
-    const QSignalBlocker block(reference); reference->clear();
-    if(survey) for(const auto &name: survey->get_stations_names()) reference->addItem(QString::fromStdString(name));
-    reference->setCurrentIndex(std::max(0, reference->findText(previous)));
-  }
+  reference->setSurvey(survey.get());
   if(changed && survey) {
     std::vector<double> periods;
     for(double p: survey->get_unique_periods()) if(std::isfinite(p) && p > 0.) periods.push_back(p);
@@ -228,14 +225,21 @@ void PeriodLayoutWindow::setData(const std::shared_ptr<MTSurveyData> &data)
   invalidate();
 }
 
+void PeriodLayoutWindow::selectStation(const QString &name)
+{
+  // Only a reference grid depends on the active station.
+  if(reference->setStation(name) && gridMode->currentIndex() == 1) invalidate();
+  else StationSelection::focusRow(counts, name);
+}
+
 std::vector<double> PeriodLayoutWindow::targetPeriods() const
 {
   if(!survey) throw std::invalid_argument("Load a survey first.");
   if(gridMode->currentIndex() == 0) return logarithmic_grid(number(minimum), number(maximum), density->value());
   std::vector<double> periods;
   if(gridMode->currentIndex() == 1) {
-    if(!survey->is_station_present(reference->currentText().toStdString())) throw std::invalid_argument("Select a reference station.");
-    for(double f: survey->get_station_data(reference->currentText().toStdString()).frequencies()) periods.push_back(1. / f);
+    if(!survey->is_station_present(reference->name().toStdString())) throw std::invalid_argument("Select a reference station in the main station table.");
+    for(double f: survey->get_station_data(reference->name().toStdString()).frequencies()) periods.push_back(1. / f);
   } else {
     for(const auto &word: custom->text().split(QRegularExpression("[\\s,;]+"), Qt::SkipEmptyParts)) {
       bool ok; const double p = word.toDouble(&ok);
@@ -359,6 +363,7 @@ void PeriodLayoutWindow::updatePlots()
       survey->is_active(names[row]) ? tr("Yes") : tr("No")};
     for(int col = 0; col < cells.size(); ++col) counts->setItem(row, col, new QTableWidgetItem(cells[col]));
   }
+  StationSelection::focusRow(counts, reference->name());
   const auto periods = survey->get_unique_periods();
   const auto unique = std::count_if(periods.begin(), periods.end(), [](double p) { return std::isfinite(p) && p > 0.; });
   sourceSummary->setText(tr("Source: %1 unique periods · %2 stations | %3: %4 samples · %5 large gaps (ratio > %6)")

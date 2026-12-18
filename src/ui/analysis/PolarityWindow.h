@@ -18,6 +18,7 @@ class PolarityWindow : public WorkspaceView {
 public:
   PolarityWindow(QWidget *parent, SurveyHistory &history, std::function<void()> changed);
   void setData(std::shared_ptr<MTSurveyData> data, const QString &selected = {});
+  void selectStation(const QString &name) override;
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
   void analyse();

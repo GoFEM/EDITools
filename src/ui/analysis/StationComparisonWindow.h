@@ -14,6 +14,7 @@ class QCheckBox;
 class QLabel;
 class QCustomPlot;
 class MapBackground;
+namespace StationSelection { class Label; }
 class StationComparisonWindow : public WorkspaceView {
 public:
   explicit StationComparisonWindow(QWidget *parent = nullptr, QCustomPlot *sharedMap = nullptr);
@@ -40,11 +41,12 @@ private:
   SharedMapInteraction sharedInteraction;
   QPoint sharedPress;
   std::shared_ptr<MTSurveyData> survey;
-  QComboBox *anchor, *family, *component;
+  QComboBox *family, *component;
   QSpinBox *count;
   QListWidget *stations;
   QCheckBox *errors;
-  QLabel *status, *referenceLabel;
+  QLabel *status;
+  StationSelection::Label *referenceLabel;
   QCustomPlot *map = nullptr, *first, *second;
   MapBackground *background = nullptr;
 };

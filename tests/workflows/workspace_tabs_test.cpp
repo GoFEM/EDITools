@@ -257,13 +257,14 @@ void workspace_tabs(const QString &directory)
     check(!visibleOverlay("profileMapOverlay"), "Profile overlay leaked into another analysis");
     if(QString(action) == "actionCompare_stations") {
       check(visibleOverlay("comparisonMapOverlay"), "Neighbour markers did not move to shared map");
-      auto *comparison = tabs->currentWidget();
+      auto *comparison = dynamic_cast<WorkspaceView *>(tabs->currentWidget());
+      check(comparison, "Missing comparison view");
       check(!comparison->findChild<QCustomPlot *>("compareMap") && !comparison->findChild<QCustomPlot *>("compareExportMap"), "Neighbours retained a duplicate map");
       auto *choices = widget<QListWidget>(*comparison, "compareStations");
       select_station(window, "WS_A");
       check(widget<QLabel>(*comparison, "compareReference")->text() == "WS_A" &&
             choices->item(0)->data(Qt::UserRole).toString() == "WS_A", "Main station table did not set comparison reference");
-      check(!widget<QComboBox>(*comparison, "compareAnchor")->isVisible(), "Embedded comparison retained separate reference selector");
+      check(!comparison->control<QComboBox>("compareAnchor"), "Embedded comparison retained separate reference selector");
       choices->setCurrentRow(1);
       check(widget<QLabel>(*comparison, "compareReference")->text() == "WS_A", "Neighbour highlight changed the reference");
       tabs->setCurrentIndex(0); select_station(window, "WS_B"); tabs->setCurrentWidget(comparison);

@@ -1,6 +1,7 @@
 #include "app/StationNavigator.h"
 #include "ui/workspace/StationListDelegate.h"
 #include <QHeaderView>
+#include <QStyle>
 #include <cmath>
 
 StationNavigator::StationNavigator(QTreeWidget *table) : table(table)
@@ -20,8 +21,24 @@ StationNavigator::StationNavigator(QTreeWidget *table) : table(table)
   for(int column = 0; column < 4; ++column) {
     const int labelWidth = table->header()->sectionSizeHint(column);
     const int contentWidth = column == 0 ? 108 : column == 1 ? 76 : coordinateWidth;
-    table->setColumnWidth(column, qMax(contentWidth, labelWidth));
+    const int width = qMax(contentWidth, labelWidth);
+    table->setColumnWidth(column, width);
+    if(column == 3) minimumLastWidth = width;
   }
+  minimumNameWidth = preferredNameWidth = automaticNameWidth = table->columnWidth(0);
+  connect(table->header(), &QHeaderView::geometriesChanged, this, &StationNavigator::fitStationNames, Qt::QueuedConnection);
+}
+
+void StationNavigator::fitStationNames()
+{
+  // Borrow only unused space from the stretched last column. A manual resize
+  // of the name column takes precedence, including across survey refreshes.
+  if(table->columnWidth(0) != automaticNameWidth) return;
+  const int room = table->viewport()->width() - table->columnWidth(1) - table->columnWidth(2) - minimumLastWidth;
+  const int width = qBound(minimumNameWidth, room, preferredNameWidth);
+  if(automaticNameWidth == width) return;
+  automaticNameWidth = width;
+  table->setColumnWidth(0, automaticNameWidth);
 }
 
 QString StationNavigator::current() const
@@ -60,12 +77,17 @@ void StationNavigator::rebuild(const MTSurveyData &survey, bool preserveSelectio
   const auto name = preserveSelection ? current() : QString();
   const auto selectedNames = preserveSelection ? selected() : std::set<std::string>{};
   table->clear();
+  preferredNameWidth = minimumNameWidth;
+  const auto metrics = table->fontMetrics();
+  const int padding = table->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 18;
   for(const auto &id : survey.get_stations_names()) {
     auto *item = new QTreeWidgetItem(table, {QString::fromStdString(id)});
+    preferredNameWidth = qMax(preferredNameWidth, metrics.horizontalAdvance(item->text(0)) + padding);
     item->setCheckState(0, survey.is_active(id) ? Qt::Checked : Qt::Unchecked);
     if(selectedNames.count(id)) item->setSelected(true);
     if(item->text(0) == name) table->setCurrentItem(item, 0, QItemSelectionModel::NoUpdate);
   }
+  fitStationNames();
   if(preserveSelection && !table->currentItem() && table->topLevelItemCount()) {
     auto *first = table->topLevelItem(0);
     table->setCurrentItem(first, 0, QItemSelectionModel::NoUpdate);

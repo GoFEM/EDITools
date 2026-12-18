@@ -18,6 +18,7 @@ public:
                  SurveyHistory *history = nullptr);
   ~AutoMaskReview() override;
   void setData(std::shared_ptr<MTSurveyData> survey);
+  void selectStation(const QString &name) override;
   AutoMask::Options options() const;
   bool paired() const;
   QJsonObject saveViewState() const override;

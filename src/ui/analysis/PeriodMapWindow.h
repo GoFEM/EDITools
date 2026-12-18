@@ -30,6 +30,7 @@ public:
   QString renderReport(QCPPainter &painter, const QRect &rect, double seconds,
                        bool phaseTensors, bool induction, const QString &responseKey = {});
   void setLinkTensorMasks(bool on) { linkTensorMasks = on; }
+  void selectStation(const QString &name) override;
   void setData(const std::shared_ptr<MTSurveyData> &survey,
                const std::map<std::string, MTSurveyData> &responses);
 

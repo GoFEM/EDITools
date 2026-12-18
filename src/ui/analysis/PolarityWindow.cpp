@@ -1,5 +1,6 @@
 #include "ui/analysis/PolarityWindow.h"
 #include "core/MTSurveyData.h"
+#include "ui/workspace/StationSelection.h"
 #include "ui/workspace/SurveyHistory.h"
 #include "qcustomplot.h"
 #include <QCheckBox>
@@ -84,7 +85,11 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
   applyButton->setObjectName("polarityApply");
   applyButton->setToolTip(tr("Apply these channel reversals to every stored period, including masked values. Errors, error floors and masks are preserved. Original input files and calculated responses are untouched. Use the main Undo command to restore the station."));
   status = new QLabel(this); status->setObjectName("polarityStatus"); status->setWordWrap(true); layout->addWidget(status);
-  connect(stations, &QTableWidget::currentCellChanged, this, [this] { select(); });
+  connect(stations, &QTableWidget::currentCellChanged, this, [this](int row, int, int previous, int) {
+    if(row == previous) return;
+    select();
+    if(const auto *item = stations->item(row, 0)) emit stationActivated(item->text());
+  });
   connect(neighbours, qOverload<int>(&QSpinBox::valueChanged), this, [this] { analyse(); });
   for(auto *box : {radius, tolerance}) connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { analyse(); });
   connect(suggestion, &QPushButton::clicked, this, [this] {
@@ -106,12 +111,15 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
 }
 void PolarityWindow::setData(std::shared_ptr<MTSurveyData> data, const QString &selected) {
   survey = std::move(data); analyse();
-  for(unsigned i = 0; i < results.size(); ++i)
-    if(QString::fromStdString(results[i].name) == selected) { stations->setCurrentCell(i, 0); break; }
+  if(!selected.isEmpty()) selectStation(selected);
+}
+void PolarityWindow::selectStation(const QString &name) {
+  if(StationSelection::focusRow(stations, name)) select();
 }
 void PolarityWindow::analyse() {
   const auto *item = stations->item(stations->currentRow(), 0);
   const QString previous = item ? item->text() : QString();
+  const bool initial = results.empty();
   results = survey ? PolarityAnalysis::analyse(*survey, {unsigned(neighbours->value()), radius->value(), tolerance->value()})
                    : std::vector<PolarityAnalysis::Station>{};
   const auto candidate = [](const PolarityAnalysis::Station &s) { return s.components[0].candidate() || s.components[1].candidate(); };
@@ -119,7 +127,7 @@ void PolarityWindow::analyse() {
   {
     const QSignalBlocker block(stations);
     stations->setRowCount(int(results.size()));
-    int selected = 0;
+    int selected = initial ? 0 : -1;
     for(unsigned i = 0; i < results.size(); ++i) {
       const auto name = QString::fromStdString(results[i].name);
       stations->setItem(i, 0, new QTableWidgetItem(name));
@@ -134,7 +142,7 @@ void PolarityWindow::analyse() {
         stations->setItem(i, c + 1, cell);
       }
     }
-    if(!results.empty()) stations->setCurrentCell(selected, 0);
+    if(!results.empty()) stations->setCurrentCell(selected, selected < 0 ? -1 : 0);
   }
   select();
 }
@@ -149,7 +157,7 @@ void PolarityWindow::select() {
 }
 void PolarityWindow::preview() {
   const int row = stations->currentRow();
-  const bool valid = survey && row >= 0 && row < int(results.size());
+  const bool valid = survey && row >= 0 && row < int(results.size()) && survey->is_station_present(results[row].name);
   const auto signs = selection();
   const bool changes = std::any_of(signs.begin(), signs.end(), [](bool on) { return on; }) &&
                        !std::all_of(signs.begin(), signs.end(), [](bool on) { return on; });
@@ -186,8 +194,9 @@ void PolarityWindow::preview() {
 }
 void PolarityWindow::apply() {
   const int row = stations->currentRow();
-  if(!survey || row < 0 || !applyButton->isEnabled()) return;
+  if(!survey || row < 0 || row >= int(results.size()) || !applyButton->isEnabled()) return;
   const auto name = results[row].name;
+  if(!survey->is_station_present(name)) return;
   QStringList reversed;
   for(auto *channel : channels) if(channel->isChecked()) reversed << channel->text();
   survey->get_station_data(name).reverse_polarity(selection());

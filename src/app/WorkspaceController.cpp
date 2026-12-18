@@ -151,11 +151,8 @@ WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
   if (type == "fit")
     return new FitStatisticsWindow(
         &host, [this] { host.refreshAnalysisWindows(); }, true);
-  if (type == "comparison") {
-    auto *view = new StationComparisonWindow(&host, ui->mapPlot);
-    view->setData(host.session.survey, {host.navigator->current()});
-    return view;
-  }
+  if (type == "comparison")
+    return new StationComparisonWindow(&host, ui->mapPlot);
   if (type == "validity") {
     auto *view = new ImpedanceValidityWindow(
         &host,
@@ -167,16 +164,12 @@ WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
     view->setLinkTensorMasks(host.linkTensorMasksAction->isChecked());
     view->setFitOptions(host.rhoPlusOptions);
     view->setHistory(&host.session.history);
-    view->setData(host.session.survey, host.navigator->current());
     return view;
   }
   if (type == "average")
     return new SurveyAverageWindow(&host);
-  if (type == "polarity") {
-    auto *view = new PolarityWindow(&host, host.session.history, changed);
-    view->setData(host.session.survey, host.navigator->current());
-    return view;
-  }
+  if (type == "polarity")
+    return new PolarityWindow(&host, host.session.history, changed);
   if (type == "periods")
     return new PeriodLayoutWindow(&host, copy);
   if (type == "automask") {
@@ -218,6 +211,7 @@ QWidget *WorkspaceController::openWorkspace(const QString &type, bool create, co
   view->setEmbedded();
   view->markSurveyDirty();
   view->refreshSurvey(host.session.survey, host.session.responses);
+  view->selectStation(host.navigator->current());
   QString title = saved["title"].toString();
   if (title.isEmpty()) {
     title = view->windowTitle();
@@ -447,6 +441,7 @@ void WorkspaceController::refresh() {
       view->markSurveyDirty();
   if (auto *view = activeAnalysis()) {
     view->refreshSurvey(host.session.survey, host.session.responses);
+    view->selectStation(host.navigator->current());
     if (view->centralMap())
       syncCentralMap(true);
   }

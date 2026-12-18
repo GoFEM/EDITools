@@ -73,6 +73,12 @@ enable or disable stations. Period counts include masked periods and update afte
 decimation and undo/redo. Hover over a row for the full station name, coordinates
 and, in UTM mode, the zone and origin. A dash indicates missing coordinates.
 
+The current row sets the station for **Rho+ validity**, **Polarity**,
+**Neighbours** and the **Reference station** grid in **Resample**. You can
+step through the sorted table with the arrow keys while the tool stays open.
+When several rows are selected, the current row supplies the single station.
+Checked groups for averaging and batch edits keep their own membership.
+
 ## Command ribbon
 
 Use **Ctrl+K** to find a command or setting on the available pages. Select a

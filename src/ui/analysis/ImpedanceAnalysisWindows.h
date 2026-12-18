@@ -16,6 +16,7 @@ public:
     std::function<void()> masksChanged = {});
   ~ImpedanceValidityWindow() override;
   void setData(const std::shared_ptr<MTSurveyData> &survey, const QString &station = {});
+  void selectStation(const QString &name) override;
   void setHistory(SurveyHistory *history);
   void setFitOptions(const ImpedanceAnalysis::RhoPlusOptions &options);
   void setLinkTensorMasks(bool linked);
@@ -32,6 +33,7 @@ public:
   explicit SurveyAverageWindow(QWidget *parent = nullptr);
   ~SurveyAverageWindow() override;
   void setData(const std::shared_ptr<MTSurveyData> &survey);
+  void selectStation(const QString &name) override;
 protected:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
   bool hasDeferredPlots() const override { return true; }

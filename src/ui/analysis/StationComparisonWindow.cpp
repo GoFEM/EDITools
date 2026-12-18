@@ -1,4 +1,5 @@
 #include "ui/analysis/StationComparisonWindow.h"
+#include "ui/workspace/StationSelection.h"
 #include "core/MTSurveyData.h"
 #include "ui/maps/MapBackground.h"
 #include "qcustomplot.h"
@@ -46,12 +47,7 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   resize(1180, 760);
   auto *layout = new QVBoxLayout(this);
 
-  anchor = new QComboBox(this);
-  anchor->setObjectName("compareAnchor");
-  referenceLabel = new QLabel(this);
-  referenceLabel->setObjectName("compareReference");
-  referenceLabel->setToolTip(tr("Select the reference station in the main station table."));
-  if (sharedMap) anchor->hide(); else referenceLabel->hide();
+  referenceLabel = new StationSelection::Label(this, "compareReference");
   count = new QSpinBox(this);
   count->setObjectName("compareCount");
   count->setRange(1, 100);
@@ -116,7 +112,6 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   status->setObjectName("compareStatus");
   layout->addWidget(status);
   connect(nearest, &QPushButton::clicked, this, [this] { selectNearest(); });
-  connect(anchor, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { rebuild(); });
   connect(stations, &QListWidget::itemChanged, this, [this] { draw(); });
   connect(stations, &QListWidget::currentItemChanged, this, [this] { highlightStation(); });
   connect(errors, &QCheckBox::toggled, this, [this] { draw(); });
@@ -154,11 +149,9 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
       }
     });
   }
-  QWidget *reference = sharedMap ? static_cast<QWidget *>(referenceLabel) : anchor;
-  addToolGroup(tr("Comparison tools"), tr("Stations"), {{tr("Reference"), reference}, {tr("Neighbours"), count}, nearest});
+  addToolGroup(tr("Comparison tools"), tr("Stations"), {{tr("Reference"), referenceLabel}, {tr("Neighbours"), count}, nearest});
   addToolGroup(tr("Comparison tools"), tr("Curves"), {family, component, errors});
   setStateRefresh([this] { rebuild(); });
-  connect(anchor, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { emit stationActivated(anchor->currentText()); });
 }
 StationComparisonWindow::~StationComparisonWindow() {
   setSharedMapActive(false, sharedCoordinates); delete overlay.data();
@@ -194,13 +187,13 @@ void StationComparisonWindow::setSharedMapActive(bool active, const SurveyCoordi
 void StationComparisonWindow::projectSites(const SurveyCoordinates &coordinates) {
   sitePositions.clear();
   if (!survey) return;
-  // The anchor list and geographic_locations() both follow survey station order.
   try {
+    const auto names = survey->get_stations_names();
     const auto points = coordinates.transform(survey->geographic_locations(), SurveyCoordinates::InvalidPosition::MarkMissing);
     for (unsigned i = 0; i < points.size(); ++i) {
       const auto &p = points[i];
       if (coordinates.utm ? std::isfinite(p[0]) && std::isfinite(p[1]) : located(p))
-        sitePositions.insert(anchor->itemText(i), QPointF(p[1], p[0]));
+        sitePositions.insert(QString::fromStdString(names[i]), QPointF(p[1], p[0]));
     }
   } catch (const std::exception &) {
     // Curves remain available if the map frame itself is invalid.
@@ -220,15 +213,7 @@ void StationComparisonWindow::updateSharedMap() {
 void StationComparisonWindow::setData(std::shared_ptr<MTSurveyData> data, const QStringList &selected) {
   const bool changed = survey != data;
   survey = std::move(data);
-  const QString previous = selected.isEmpty() ? anchor->currentText() : selected.front();
-  {
-    const QSignalBlocker block(anchor);
-    anchor->clear();
-    if (survey)
-      for (const auto &name : survey->get_stations_names())
-        anchor->addItem(QString::fromStdString(name));
-    anchor->setCurrentIndex(std::max(0, anchor->findText(previous)));
-  }
+  referenceLabel->setSurvey(survey.get(), selected.value(0));
   if (map && survey) projectSites(survey->coordinates());
   else if (sharedInteraction.active()) projectSites(sharedCoordinates);
   else sitePositions.clear();
@@ -248,7 +233,6 @@ void StationComparisonWindow::setData(std::shared_ptr<MTSurveyData> data, const 
     selectNearest();
 }
 void StationComparisonWindow::rebuild() {
-  referenceLabel->setText(anchor->currentText());
   const QString current = stations->currentItem() ? stations->currentItem()->data(Qt::UserRole).toString() : QString();
   QStringList checked;
   for (int i = 0; i < stations->count(); ++i)
@@ -257,8 +241,8 @@ void StationComparisonWindow::rebuild() {
   {
     const QSignalBlocker block(stations);
     stations->clear();
-    if (survey && survey->is_station_present(anchor->currentText().toStdString())) {
-      const auto &position = survey->get_station_data(anchor->currentText().toStdString()).position();
+    if (survey && survey->is_station_present(referenceLabel->name().toStdString())) {
+      const auto &position = survey->get_station_data(referenceLabel->name().toStdString()).position();
       std::vector<std::pair<double, std::string>> ordered;
       for (const auto &name : survey->get_stations_names())
         ordered.emplace_back(distance(position, survey->get_station_data(name).position()), name);
@@ -283,10 +267,7 @@ void StationComparisonWindow::rebuild() {
   draw();
 }
 void StationComparisonWindow::selectStation(const QString &name) {
-  const int index = anchor->findText(name);
-  if(index < 0 || index == anchor->currentIndex()) return;
-  const QSignalBlocker block(anchor);
-  anchor->setCurrentIndex(index);
+  if (!referenceLabel->setStation(name)) return;
   rebuild();
   selectNearest();
 }
@@ -308,14 +289,14 @@ void StationComparisonWindow::highlightStation() {
 void StationComparisonWindow::selectNearest() {
   int remaining = count->value();
   const bool referenceLocated =
-      survey && survey->is_station_present(anchor->currentText().toStdString()) &&
-      located(survey->get_station_data(anchor->currentText().toStdString()).position());
+      survey && survey->is_station_present(referenceLabel->name().toStdString()) &&
+      located(survey->get_station_data(referenceLabel->name().toStdString()).position());
   {
     const QSignalBlocker block(stations);
     for (int i = 0; i < stations->count(); ++i) {
       auto *item = stations->item(i);
       const auto name = item->data(Qt::UserRole).toString();
-      const bool reference = name == anchor->currentText();
+      const bool reference = name == referenceLabel->name();
       const bool select = (item->flags() & Qt::ItemIsEnabled) &&
                           (reference || (referenceLocated && remaining > 0 &&
                                          located(survey->get_station_data(name.toStdString()).position())));
@@ -364,7 +345,7 @@ void StationComparisonWindow::draw() {
     map->xAxis->setLabel(coordinates.utm ? tr("East (m)") : tr("Longitude (°)"));
     map->yAxis->setLabel(coordinates.utm ? tr("North (m)") : tr("Latitude (°)"));
   }
-  const auto &origin = survey->get_station_data(anchor->currentText().toStdString()).position();
+  const auto &origin = survey->get_station_data(referenceLabel->name().toStdString()).position();
   unsigned visible = 0, samples = 0;
   double eastMin=INFINITY,eastMax=-INFINITY,northMin=INFINITY,northMax=-INFINITY;
   const auto names = survey->get_stations_names();

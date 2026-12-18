@@ -4,6 +4,7 @@
 #include "ui/plots/PlotColorMaps.h"
 #include "ui/FileLabels.h"
 #include "ui/analysis/PeriodMapWindow.h"
+#include "ui/workspace/StationSelection.h"
 #include "ui/ToolTips.h"
 #include "core/ImpedanceAnalysis.h"
 #include <QFileDialog>
@@ -140,7 +141,11 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
     detailsTable->verticalHeader()->hide(); detailsTable->setWordWrap(false);
     detailsTable->setEditTriggers(QAbstractItemView::NoEditTriggers); detailsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     detailsTable->setSelectionMode(QAbstractItemView::SingleSelection);
-    connect(detailsTable, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+    detailsTable->setToolTip(tr("The current station is bold. Click a row to select that station for map masking."));
+    connect(detailsTable, &QTableWidget::itemSelectionChanged, this, [this] {
+      const auto rows = detailsTable->selectionModel()->selectedRows();
+      if(rows.isEmpty()) return;
+      const int row = rows.front().row();
       if(row < 0 || !detailsTable->item(row, 0)) return;
       const auto name = detailsTable->item(row, 0)->text(); selectedStations = {name.toStdString()}; updateSelection(); emit stationActivated(name);
     });
@@ -172,7 +177,11 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   });
   connect(maskButton, &QPushButton::clicked, this, [this] { setSelectedMasks(false); });
   connect(unmaskButton, &QPushButton::clicked, this, [this] { setSelectedMasks(true); });
-  connect(clearSelection, &QPushButton::clicked, this, [this] { selectedStations.clear(); updateSelection(); });
+  connect(clearSelection, &QPushButton::clicked, this, [this] {
+    selectedStations.clear();
+    if(detailsTable) detailsTable->clearSelection();
+    updateSelection();
+  });
 
   connect(plot, &QCustomPlot::afterLayout, this, [this] {
     const double width = plot->axisRect()->width(), height = plot->axisRect()->height();
@@ -257,6 +266,23 @@ const MTSurveyData *PeriodMapWindow::source() const
   const auto key = dataset->currentData().toString();
   const auto found = responses.find(key);
   return key.isEmpty() ? survey.get() : (found == responses.end() ? nullptr : found->second);
+}
+
+void PeriodMapWindow::selectStation(const QString &name)
+{
+  if(!detailsTable) return;
+  // Follow navigation without silently retargeting a map mask.
+  const QSignalBlocker block(detailsTable);
+  StationSelection::focusRow(detailsTable, name);
+  if(selectedStations.size() != 1 || !selectedStations.count(name.toStdString())) detailsTable->clearSelection();
+  for(int row = 0; row < detailsTable->rowCount(); ++row) {
+    auto *item = detailsTable->item(row, 0);
+    if(!item) continue;
+    auto font = item->font();
+    if(font.bold() == (row == detailsTable->currentRow())) continue;
+    font.setBold(row == detailsTable->currentRow());
+    item->setFont(font);
+  }
 }
 
 void PeriodMapWindow::setData(const std::shared_ptr<MTSurveyData> &data,
@@ -555,8 +581,8 @@ void PeriodMapWindow::updateMap(bool fit)
       detailsTable->setItem(i, 0, new QTableWidgetItem(name));
       auto text = sites[i].details.section('\n', 1).replace('\n', "; ");
       detailsTable->setItem(i, 1, new QTableWidgetItem(text)); detailsTable->item(i, 1)->setToolTip(sites[i].details);
-      if(name == current) detailsTable->setCurrentCell(i, 0);
     }
+    selectStation(current);
   }
   if(fit) fitView(); else plot->replot();
 }
@@ -598,7 +624,9 @@ void PeriodMapWindow::selectStations(const QRect &rectangle, bool multiple, bool
     if(!drag && selectedStations.count(name)) selectedStations.erase(name);
     else selectedStations.insert(name);
   }
+  if(detailsTable) detailsTable->clearSelection();
   updateSelection();
+  if(!multiple && !drag && found.size() == 1) emit stationActivated(QString::fromStdString(*found.begin()));
 }
 
 void PeriodMapWindow::updateSelection(bool replot)

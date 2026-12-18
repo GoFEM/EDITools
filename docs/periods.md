@@ -24,6 +24,10 @@ coverage before creating anything. Changes to data or grid settings invalidate
 the preview. **Target preview** distinguishes existing, interpolated, derived,
 masked and unavailable values; hover for bounding source periods and skip reasons.
 
+**Reference station** uses the stored periods of the current row in the main
+station table. Select another station there to change the grid, then click
+**Preview** again. A station change leaves logarithmic and custom previews intact.
+
 ## Interpolation rules
 
 - Interpolate complete complex impedance and tipper components linearly in

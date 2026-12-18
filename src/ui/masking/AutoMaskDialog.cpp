@@ -3,6 +3,7 @@
 #include "ui/masking/GroupMaskPlots.h"
 #include "core/MTSurveyData.h"
 #include "ui/masking/AutoMaskJob.h"
+#include "ui/workspace/StationSelection.h"
 #include "ui/workspace/SurveyHistory.h"
 #include <QJsonArray>
 #include <QCheckBox>
@@ -39,6 +40,7 @@ struct AutoMaskReview::Impl {
   SurveyHistory *history;
   AutoMaskJob job;
   std::set<std::string> selected;
+  QString focusedStation;
   std::function<void()> changed, plan, populate, invalidate, enableSettings;
   QSplitter *splitter;
   QComboBox *scope;
@@ -134,6 +136,7 @@ struct AutoMaskReview::Impl {
       }
       table->setItem(row, 5 + AutoMask::criterionCount, new QTableWidgetItem(QString::number(point.votes())));
     }
+    StationSelection::focusRow(table, focusedStation, 1);
   };
   invalidate = [this] {
     const QSignalBlocker block(table);
@@ -233,6 +236,10 @@ AutoMaskReview::AutoMaskReview(QWidget *parent, std::shared_ptr<MTSurveyData> su
   setObjectName("autoMaskReview"); setWindowTitle(tr("Auto-mask review")); resize(1450, 850);
 }
 AutoMaskReview::~AutoMaskReview() = default;
+void AutoMaskReview::selectStation(const QString &name) {
+  impl->focusedStation = name;
+  StationSelection::focusRow(impl->table, name, 1);
+}
 void AutoMaskReview::setData(std::shared_ptr<MTSurveyData> survey) { impl->survey = std::move(survey); impl->invalidate(); }
 AutoMask::Options AutoMaskReview::options() const { return impl->settings->options(); }
 bool AutoMaskReview::paired() const { return impl->paired->isChecked(); }

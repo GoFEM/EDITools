@@ -280,6 +280,15 @@ void rho_plus_overlay(const QString &directory)
   widget<QAction>(window,"actionImpedance_validity")->trigger();
   auto *validity=widget<WorkspaceView>(window, "impedanceValidityWindow");
   check(!validity->findChild<QDoubleSpinBox *>("validityErrorFloor"),"Rho+ still has an independent error floor");
+  auto *station=widget<QLabel>(*validity,"validityStation");
+  check(station->text()=="GUIDE" && !validity->control<QComboBox>("validityStation"),"Rho+ retained a separate station chooser");
+  auto oldState=validity->saveViewState();
+  auto controls=oldState["controls"].toObject();
+  check(!controls.contains("validityStation"),"Rho+ saved a per-tab station");
+  controls["validityStation"]=QJsonObject{{"text","OUTLIER"},{"index",1}};
+  oldState["controls"]=controls;
+  validity->restoreViewState(oldState);
+  check(station->text()=="GUIDE","A legacy selector overrode the current station");
   widget<QSpinBox>(*validity,"validityGridDensity")->setValue(16); settle();
   widget<WorkspaceTabs>(window, "workspaceTabs")->setCurrentIndex(0);
   widget<QAction>(window,"actionSave_project")->trigger();
@@ -298,8 +307,20 @@ void rho_plus_overlay(const QString &directory)
   auto *preview=widget<QCheckBox>(*validity,"validityPreviewMasks");
   auto *apply=widget<QPushButton>(*validity,"validityApplyMasks");
   auto *undo=widget<QPushButton>(*validity,"validityUndoMasks");
-  widget<QComboBox>(*validity, "validityStation")->setCurrentText("OUTLIER");
+  check(station->text()=="OUTLIER","Returning to Rho+ kept the previous station");
   preview->setChecked(true); settle(); check(apply->isEnabled(),"Main-window masking preview missing");
+  auto *values=widget<QTableWidget>(*validity,"analysisValues");
+  auto *csv=widget<QPushButton>(*validity,"validityCsv");
+  select_station(window,"GUIDE");
+  check(station->text()=="GUIDE" && !apply->isEnabled() && !csv->isEnabled() && !values->rowCount(),
+        "Changing stations left a stale fit, export or mask action");
+  settle();
+  check(!apply->isEnabled() && csv->isEnabled() && values->rowCount()==24,"Rho+ did not refit the clean station");
+  select_station(window,"OUTLIER");
+  list->setCurrentItem(nullptr); settle();
+  check(!apply->isEnabled() && !csv->isEnabled() && !values->rowCount(), "Empty station selection retained an old fit");
+  select_station(window,"OUTLIER"); settle();
+  check(station->text()=="OUTLIER" && apply->isEnabled(),"Returning to the outlier station did not refresh its mask preview");
   widget<QAction>(window,"actionLink_tensor_masks")->setChecked(false);
   check(!apply->isEnabled(),"Link setting left a stale masking preview");
   preview->setChecked(true); settle(); apply->click();

@@ -14,11 +14,13 @@ class QCheckBox;
 class QPushButton;
 class QLabel;
 class QTableWidget;
+namespace StationSelection { class Label; }
 
 class PeriodLayoutWindow : public WorkspaceView {
 public:
   explicit PeriodLayoutWindow(QWidget *parent, std::function<void(std::shared_ptr<MTSurveyData>)> createSurvey);
   void setData(const std::shared_ptr<MTSurveyData> &survey);
+  void selectStation(const QString &name) override;
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
   std::vector<double> targetPeriods() const;
@@ -29,7 +31,8 @@ private:
   void exportReport(const PeriodResampling::Info &info);
   std::shared_ptr<MTSurveyData> survey, result;
   std::function<void(std::shared_ptr<MTSurveyData>)> createSurvey;
-  QComboBox *gridMode, *reference, *group, *component;
+  QComboBox *gridMode, *group, *component;
+  StationSelection::Label *reference;
   QLineEdit *minimum, *maximum, *custom;
   QSpinBox *density;
   QDoubleSpinBox *gap;

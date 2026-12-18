@@ -4,7 +4,7 @@
 #include <QTreeWidget>
 
 // The shared station table identifies stations by name, never by sorted row.
-class StationNavigator {
+class StationNavigator : public QObject {
   Q_DECLARE_TR_FUNCTIONS(StationNavigator)
 public:
   explicit StationNavigator(QTreeWidget *table);
@@ -18,5 +18,7 @@ public:
                          const std::vector<std::array<double, 3>> &locations);
 private:
   void selectRow(QTreeWidgetItem *item);
+  void fitStationNames();
   QTreeWidget *table;
+  int minimumNameWidth, automaticNameWidth, preferredNameWidth, minimumLastWidth;
 };

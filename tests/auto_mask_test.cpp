@@ -319,10 +319,12 @@ void rhoReview(const QString &directory) {
   AutoMask::Options options;
   options.criteria = {{true, false, false, false}};
   AutoMaskReview review(nullptr, survey, {"A"}, false, options, true, [] {});
+  review.selectStation("A");
   analyseAndWait(control<QPushButton>(review, "autoMaskAnalyze"));
   auto *table = control<QTableWidget>(review, "autoMaskCandidates");
   auto *apply = control<QPushButton>(review, "autoMaskApply");
   check(table->rowCount() == 3 && !apply->isEnabled(), "Rho+ review rows hidden or automatically checked");
+  check(table->currentRow() == 0, "New results did not focus the main station");
   for(int row = 0; row < 3; ++row)
     check(table->item(row, 0)->checkState() == Qt::Unchecked && table->item(row, 5)->text().contains("3 in a row") &&
           table->item(row, 5)->toolTip().contains("Review only") && table->item(row, 10)->text() == "0" &&
@@ -332,6 +334,9 @@ void rhoReview(const QString &directory) {
   analyseAndWait(control<QPushButton>(review, "autoMaskAnalyze"));
   check(table->rowCount() == 3 && !apply->isEnabled(), "Increasing Minimum flags hid diagnostic rows");
   table->item(0, 0)->setCheckState(Qt::Checked);
+  review.selectStation("elsewhere");
+  check(table->currentRow() == -1 && table->item(0, 0)->checkState() == Qt::Checked, "Station navigation changed the review selection");
+  review.selectStation("A");
   check(apply->isEnabled() && bytes(*survey) == original, "Manual Rho+ review changed data before Apply");
   auto expected = *survey;
   expected.get_station_data("A").set_data_mask(RealZxy, 1./128., false);

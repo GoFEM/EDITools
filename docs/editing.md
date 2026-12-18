@@ -139,7 +139,9 @@ once the current preview contains suggested edits.
   Changing the selection while it runs cancels the batch.
 - **Detailed review** opens a workspace tab with its own copy of the settings.
   On **Mask review**, choose the scope and click **Analyze** to see a table of
-  scores, per-point checkboxes and plots. After changing the data or thresholds,
+  scores, per-point checkboxes and plots. Selecting a station in the main
+  table brings its first visible result into view. The review keeps its
+  original group of sites and checked points. After changing data or thresholds,
   run **Analyze** again. The ribbon also controls associated edits, CSV export
   and **Apply checked**.
 - Both calculations show progress. **Cancel** discards the entire calculation

@@ -144,9 +144,9 @@ void masking(const std::shared_ptr<MTSurveyData> &original, const QString &previ
   check(s.impedance_mask()==external && !apply->isEnabled(),"Stale preview applied masks");
   control<QPushButton>(validity,"validityRun")->click(); apply->click(); check(undo->isEnabled(),"Second apply failed");
   validity.setData(survey); check(!undo->isEnabled() && !apply->isEnabled(),"External refresh retained undo or preview");
-  control<QComboBox>(validity,"validityStation")->setCurrentText("B"); preview->setChecked(true); settle();
+  validity.selectStation("B"); preview->setChecked(true); settle();
   check(!apply->isEnabled(),"Clean half-space supplied candidates");
-  control<QComboBox>(validity,"validityStation")->setCurrentText("DISABLED"); preview->setChecked(true); settle();
+  validity.selectStation("DISABLED"); preview->setChecked(true); settle();
   check(!apply->isEnabled(),"Disabled station supplied candidates");
   // Shared-period XY/YX outliers must deduplicate linked PT edits and undo both.
   s=original->get_station_data("A");
@@ -188,16 +188,22 @@ void batchMasking(const std::shared_ptr<MTSurveyData> &original) {
   ImpedanceValidityWindow validity(nullptr,{},[&]{++notifications; window->setData(survey);}); window=&validity;
   validity.setData(survey,"A"); validity.show(); settle();
   auto *preview=control<QCheckBox>(validity,"validityPreviewMasks");
-  auto *station=control<QComboBox>(validity,"validityStation");
+  auto *station=control<QLabel>(validity,"validityStation");
+  check(!validity.control<QComboBox>("validityStation") && station->text()=="A","Separate station selector retained");
   auto *all=control<QPushButton>(validity,"validityApplyAllMasks");
   auto *undo=control<QPushButton>(validity,"validityUndoMasks");
   auto *apply=control<QPushButton>(validity,"validityApplyMasks");
   check(preview->isChecked() && apply->isEnabled(),"Automatic preview missing on open");
-  station->setCurrentText("B"); settle();
+  validity.selectStation("A");
+  check(apply->isEnabled(),"Selecting the same station discarded its preview");
+  validity.selectStation("B");
+  check(station->text()=="B" && !apply->isEnabled() && !control<QPushButton>(validity,"validityCsv")->isEnabled() &&
+        !control<QTableWidget>(validity,"analysisValues")->rowCount(),"Stale fit still available before refit");
+  settle();
   check(preview->isChecked() && apply->isEnabled(),"Station navigation did not refresh preview");
   preview->setChecked(false);
   check(!apply->isEnabled() && control<QCustomPlot>(validity,"analysisRhoPlot")->findChildren<QCPGraph *>("rhoPlusMaskCandidates").empty(),"Unchecked preview retained candidates");
-  station->setCurrentText("A"); settle(); check(!apply->isEnabled(),"Station navigation re-enabled unchecked preview");
+  validity.selectStation("A"); settle(); check(!apply->isEnabled(),"Station navigation re-enabled unchecked preview");
   preview->setChecked(true); check(apply->isEnabled(),"Re-enabling preview did not show candidates");
   bool cancelled=false; QTimer cancel;
   QObject::connect(&cancel,&QTimer::timeout,&validity,[&]{
@@ -228,7 +234,7 @@ void batchMasking(const std::shared_ptr<MTSurveyData> &original) {
   survey->get_station_data("DISABLED").set_active(true);
   check(survey->get_station_data("DISABLED").impedance_mask()[1][5],"Batch masked a disabled station");
   survey->get_station_data("DISABLED").set_active(false);
-  station->setCurrentText("B"); settle(); check(undo->isEnabled(),"Navigation lost batch undo");
+  validity.selectStation("B"); settle(); check(undo->isEnabled(),"Navigation lost batch undo");
   undo->click(); check(notifications==2,"Batch undo did not notify plots"); unchanged();
   validity.setLinkTensorMasks(false);
   control<QCheckBox>(validity,"validityYX")->setChecked(false); settle(); all->click();
@@ -333,15 +339,18 @@ int main(int argc,char **argv) {
     QFile csv(csvPath); check(csv.open(QIODevice::ReadOnly),"Could not read exported fit table");
     const auto exported=QString::fromUtf8(csv.readAll());
     check(exported.contains("\"Zxy\",") && exported.contains("\"−Zyx\",") && exported.count('\n')==25,"CSV lost component labels or rows");
-    control<QComboBox>(validity,"validityStation")->setCurrentText("DISABLED"); settle();
+    validity.selectStation("DISABLED"); settle();
     check(values->rowCount()==0,"Disabled station retained old fit");
-    control<QComboBox>(validity,"validityStation")->setCurrentText("A"); settle();
+    validity.selectStation("A"); settle();
     SurveyAverageWindow averages; averages.setData(survey); averages.show(); settle();
     auto *table=control<QTableWidget>(averages,"analysisValues");
     check(table->rowCount()==12,"Regional periods missing");
     check(table->item(0,1)->data(Qt::UserRole).toInt()==2,"Disabled station counted");
     check(std::abs(table->item(0,2)->data(Qt::UserRole).toDouble()-std::sqrt(100.*1000.))<1e-6,"Regional mean wrong");
     auto *stations=control<QListWidget>(averages,"averageStations"); stations->item(1)->setCheckState(Qt::Unchecked); settle();
+    averages.selectStation("B");
+    check(stations->currentItem()==stations->item(1) && stations->item(1)->checkState()==Qt::Unchecked &&
+          stations->item(0)->checkState()==Qt::Checked,"Station focus changed the averaging group");
     check(std::abs(table->item(0,2)->data(Qt::UserRole).toDouble()-100.)<1e-6,"Unchecked station counted");
     control<QSpinBox>(averages,"averageMinimumStations")->setValue(2); settle();
     check(std::isnan(table->item(0,2)->data(Qt::UserRole).toDouble()),"Low coverage mean visible");

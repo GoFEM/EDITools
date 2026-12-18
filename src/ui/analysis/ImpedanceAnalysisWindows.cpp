@@ -1,6 +1,7 @@
 #include "ui/analysis/ImpedanceAnalysisWindows.h"
 #include "core/ImpedanceAnalysis.h"
 #include "core/MTSurveyData.h"
+#include "ui/workspace/StationSelection.h"
 #include "ui/workspace/SurveyHistory.h"
 #include "ui/plots/MTDataPlot.h"
 #include "ui/ToolTips.h"
@@ -120,7 +121,8 @@ struct ImpedanceValidityWindow::Impl {
   std::function<void(const RhoPlusOptions &)> optionsChanged;
   std::function<void()> masksChanged;
   std::shared_ptr<MTSurveyData> survey;
-  QComboBox *station, *quantity;
+  StationSelection::Label *station;
+  QComboBox *quantity;
   QSpinBox *density;
   QCheckBox *observed, *response, *errorBars, *showXY, *showYX;
   QLabel *status;
@@ -142,7 +144,7 @@ struct ImpedanceValidityWindow::Impl {
   std::vector<Series> series;
   QDoubleSpinBox *threshold;
   QCheckBox *preview;
-  QPushButton *apply, *applyAll, *undo;
+  QPushButton *apply, *applyAll, *undo, *csv;
   unsigned generation=0;
   QLabel *maskStatus;
   bool linkTensorMasks=true, editingMasks=false;
@@ -173,8 +175,11 @@ struct ImpedanceValidityWindow::Impl {
     maskStatus->setText(QObject::tr("Preview checked components."));
   }
   void invalidate() {
+    timer.stop();
     pendingCompute = true;
     ++generation;
+    status->clear();
+    csv->setEnabled(false);
     clearPreview(); preview->setEnabled(maskable() && (showXY->isChecked() || showYX->isChecked()));
     applyAll->setEnabled(survey && survey->n_stations()>0 && preview->isEnabled());
     owner->setToolVisible(showXY, maskable()); owner->setToolVisible(showYX, maskable());
@@ -185,7 +190,7 @@ struct ImpedanceValidityWindow::Impl {
   }
   explicit Impl(ImpedanceValidityWindow *w) : owner(w), plots(w) {
     auto *layout = new QVBoxLayout(w);
-    station = new QComboBox(w); station->setObjectName("validityStation");
+    station = new StationSelection::Label(w, "validityStation");
     quantity = quantities(w,"validityQuantity",false);
 
     density = new QSpinBox(w); density->setObjectName("validityGridDensity"); density->setRange(4,48); density->setValue(12); density->setKeyboardTracking(false);
@@ -200,7 +205,7 @@ struct ImpedanceValidityWindow::Impl {
     ToolTips::set(errorBars,QObject::tr("Propagated resistivity and phase errors from the main data, including its error floor. Rho+ does not add or change error floors. Missing or non-positive errors are excluded from fitting and masking."));
     ToolTips::set(response,QObject::tr("Show the fitted rho+ resistivity and phase. This tests consistency with a passive 1-D response, not validity of an arbitrary 3-D impedance. Diagonal components and tensor averages are not generally 1-D. Poor fits can reflect structure, conventions or underestimated errors, not only bad data. Only Apply masks changes observations' masks."));
     auto *run=new QPushButton(QObject::tr("Recheck"),w); run->setObjectName("validityRun");
-    auto *csv=new QPushButton(QObject::tr("CSV…"),w); csv->setObjectName("validityCsv");
+    csv=new QPushButton(QObject::tr("CSV…"),w); csv->setObjectName("validityCsv"); csv->setEnabled(false);
 
     threshold=new QDoubleSpinBox(w); threshold->setObjectName("validityMaskThreshold"); threshold->setRange(.5,20.); threshold->setDecimals(1); threshold->setSingleStep(.5); threshold->setValue(3.); threshold->setKeyboardTracking(false);
     ToolTips::set(threshold, QObject::tr("Flag a period if either |r lnρ| or |r φ| exceeds this threshold, using the main data’s propagated resistivity and phase errors. This is relative to measurement errors, not a confidence band around the fitted curve. 2σ is useful for review; 3σ is the default for masking. Each checked XY/YX component of the selected station is fitted and assessed independently."));
@@ -225,7 +230,7 @@ struct ImpedanceValidityWindow::Impl {
     QObject::connect(&timer,&QTimer::timeout,w,[this]{ if(owner->isVisible()) calculate(); else pendingCompute = true; });
     auto schedule=[this]{ invalidate(); if(owner->isVisible()) timer.start(); };
     for(auto *box:{showXY,showYX}) QObject::connect(box,&QCheckBox::toggled,w,[schedule](bool){ schedule(); });
-    for(auto *box:{station,quantity}) QObject::connect(box,QOverload<int>::of(&QComboBox::currentIndexChanged),w,[schedule](int){ schedule(); });
+    QObject::connect(quantity,&QComboBox::currentIndexChanged,w,[schedule]{ schedule(); });
     auto changed=[this,schedule]{
       RhoPlusOptions options; options.intervalsPerDecade=density->value();
       if(optionsChanged) optionsChanged(options);
@@ -249,13 +254,15 @@ struct ImpedanceValidityWindow::Impl {
                     {{QObject::tr("Residual threshold (σ)"), threshold}, preview, apply, applyAll, undo});
     w->setExportButton("csv", csv);
     w->setStateRefresh([this] { invalidate(); timer.stop(); calculate(); });
-    QObject::connect(station, qOverload<int>(&QComboBox::currentIndexChanged), w, [this] { emit owner->stationActivated(station->currentText()); });
-
   }
   void calculate() {
     pendingCompute = false;
     clearPreview(); series.clear(); values->setRowCount(0);
-    if(!survey || station->currentText().isEmpty() || !survey->is_station_present(station->currentText().toStdString())) { status->setText(QObject::tr("Load a survey to check impedance responses.")); draw(); return; }
+    csv->setEnabled(false);
+    if(!survey || !survey->is_station_present(station->name().toStdString())) {
+      status->setText(QObject::tr("Select a station in the main station table.")); draw(); return;
+    }
+    const auto &data = survey->get_station_data(station->name().toStdString());
     std::vector<Quantity> selected;
     if(maskable()) {
       if(showXY->isChecked()) selected.push_back(Quantity::XY);
@@ -264,7 +271,7 @@ struct ImpedanceValidityWindow::Impl {
     QStringList summary;
     for(auto q:selected) {
       Series entry; entry.quantity=q;
-      entry.data=curve(survey->get_station_data(station->currentText().toStdString()),q);
+      entry.data=curve(data,q);
       entry.firstRow=values->rowCount();
       auto &result=entry.result;
       try {
@@ -286,6 +293,7 @@ struct ImpedanceValidityWindow::Impl {
       series.push_back(std::move(entry));
     }
     status->setText(summary.isEmpty() ? QObject::tr("Check XY or YX to show a response.") : summary.join('\n'));
+    csv->setEnabled(values->rowCount() > 0);
     refreshPreview(); draw();
     owner->restorePendingPlotRanges();
   }
@@ -321,8 +329,9 @@ struct ImpedanceValidityWindow::Impl {
   }
   void refreshPreview() {
     clearPreview();
-    if(!preview->isChecked() || !maskable() || series.empty() || !survey) return;
-    auto &s=survey->get_station_data(station->currentText().toStdString());
+    if(!preview->isChecked() || !maskable() || series.empty() || !survey ||
+       !survey->is_station_present(station->name().toStdString())) return;
+    auto &s=survey->get_station_data(station->name().toStdString());
     previewState.reset(new MaskState(s));
     unsigned linkedCount=0, diagonalCount=0;
     previewEdits=collectEdits(s,series,linkedCount,diagonalCount);
@@ -356,8 +365,8 @@ struct ImpedanceValidityWindow::Impl {
     timer.stop(); calculate();
   }
   void applyMasks() {
-    if(!previewState || previewEdits.empty() || !survey || !survey->is_station_present(station->currentText().toStdString())) return;
-    auto &s=survey->get_station_data(station->currentText().toStdString());
+    if(!previewState || previewEdits.empty() || !survey || !survey->is_station_present(station->name().toStdString())) return;
+    auto &s=survey->get_station_data(station->name().toStdString());
     if(!previewState->matches(s) || !unchangedCurve(s)) {
       clearPreview(); draw(); maskStatus->setText(QObject::tr("Data changed; preview again.")); return;
     }
@@ -489,11 +498,15 @@ void ImpedanceValidityWindow::setLinkTensorMasks(bool linked) {
   impl->linkTensorMasks=linked; impl->invalidate(); if(isVisible()) impl->timer.start();
 }
 void ImpedanceValidityWindow::setData(const std::shared_ptr<MTSurveyData> &survey, const QString &selected) {
-  const QString previous=selected.isEmpty()?impl->station->currentText():selected;
-  const QSignalBlocker block(impl->station); impl->survey=survey; impl->station->clear();
+  impl->survey=survey;
+  impl->station->setSurvey(survey.get(), selected);
   if(!impl->editingMasks && impl->history == &impl->localHistory) impl->localHistory.reset(survey);
-  if(survey) for(const auto &name:survey->get_stations_names()) impl->station->addItem(QString::fromStdString(name));
-  if(impl->station->count()) impl->station->setCurrentIndex(std::max(0,impl->station->findText(previous)));
+  impl->invalidate();
+  if(isVisible()) impl->timer.start();
+}
+void ImpedanceValidityWindow::selectStation(const QString &name) {
+  if(!impl->station->setStation(name)) return;
+  // Discard the previous fit and proposed masks before the deferred refit.
   impl->invalidate();
   if(isVisible()) impl->timer.start();
 }
@@ -581,6 +594,14 @@ SurveyAverageWindow::SurveyAverageWindow(QWidget *parent):WorkspaceView(parent),
   setObjectName("surveyAverageWindow"); setWindowTitle(tr("Survey impedance averages")); resize(1250,780);
 }
 SurveyAverageWindow::~SurveyAverageWindow() = default;
+void SurveyAverageWindow::selectStation(const QString &name) {
+  const auto *item = impl->stations->currentItem();
+  if(item && item->text() == name) return;
+  const QSignalBlocker block(impl->stations);
+  const auto matches = impl->stations->findItems(name, Qt::MatchExactly);
+  impl->stations->setCurrentItem(matches.isEmpty() ? nullptr : matches.front());
+  if(!matches.isEmpty()) impl->stations->scrollToItem(matches.front());
+}
 void SurveyAverageWindow::setData(const std::shared_ptr<MTSurveyData> &survey) {
   impl->pendingCompute = true;
   std::map<QString,bool> previous;

@@ -19,6 +19,9 @@ computed response, then select a **Period (s)**; **Previous** and **Next** step
 through available periods. Layer checkboxes in the ribbon independently control
 phase tensors, real induction arrows, imaginary induction arrows and station
 names. Hover near a station for its actual period and numerical values.
+The values table shows the current station in bold. Selecting a station in
+the main list scrolls to its values and preserves any map masking selection.
+Clicking a values row selects that station in both the main list and the map.
 
 Each station uses its closest available period within **Tolerance (%)**
 (default 0.1%). Values are not interpolated. Disabled stations and unavailable,

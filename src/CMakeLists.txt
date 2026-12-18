@@ -163,6 +163,7 @@ add_library(editools_ui STATIC
   ui/workspace/CommandRibbon.h
   ui/workspace/StationListDelegate.cpp
   ui/workspace/StationListDelegate.h
+  ui/workspace/StationSelection.h
   ui/workspace/SurveyHistory.cpp
   ui/workspace/SurveyHistory.h
   ui/workspace/TFViewControls.cpp

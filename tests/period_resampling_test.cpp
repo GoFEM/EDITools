@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
@@ -191,6 +192,8 @@ void runTest(const QString &directory)
   check(!apply->isEnabled(), "Unpreviewed settings can be applied");
   widget<QPushButton>(window, "layoutPreview")->click();
   check(apply->isEnabled() && widget<QTableWidget>(window, "layoutCounts")->item(0, 4)->text() == "1", "Preview count disagrees with backend");
+  window.selectStation("B");
+  check(apply->isEnabled() && widget<QTableWidget>(window, "layoutCounts")->currentRow() == 1, "Station navigation lost a custom grid");
   apply->click(); check(applied && applied->resampling_info().periods == periods, "Apply lost the preview grid");
   checkNear(scalar(applied->get_station_data("A"), RealZxy, 2.), 2.);
   widget<QComboBox>(window, "layoutGroup")->setCurrentIndex(1);
@@ -200,7 +203,12 @@ void runTest(const QString &directory)
   widget<QLineEdit>(window, "layoutCustomPeriods")->setText("1 invalid 3");
   widget<QPushButton>(window, "layoutPreview")->click(); check(!apply->isEnabled(), "Invalid custom input applied");
   widget<QComboBox>(window, "layoutGridMode")->setCurrentIndex(1);
-  widget<QComboBox>(window, "layoutReference")->setCurrentText("B");
+  check(!window.control<QComboBox>("layoutReference") && widget<QLabel>(window, "layoutReference")->text() == "B",
+        "Reference grid did not use the active station");
+  window.selectStation("A");
+  widget<QPushButton>(window, "layoutPreview")->click(); check(apply->isEnabled(), "Missing reference preview");
+  window.selectStation("B");
+  check(!apply->isEnabled(), "Changing the reference left the old grid applicable");
   widget<QPushButton>(window, "layoutPreview")->click(); apply->click();
   check(applied->resampling_info().periods == std::vector<double>{4.}, "Reference station grid not used");
   window.setData(output); widget<QPushButton>(window, "layoutOpenSource")->click();
