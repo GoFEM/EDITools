@@ -75,6 +75,8 @@ def write_launch_note(output, platform, source_ref):
         f'EDITools\n\nExtract the entire archive. {launch}\n'
         'Keep the bundled files together. No separate installation is needed.\n'
         'Offline geographic map layers are included.\n\n'
+        'In Period maps, choose Map tools > Fit view to show all stations. If the\n'
+        'saved view excludes every station, the map fits the survey on opening.\n\n'
         'Use the main station table to switch stations in Rho+ validity, polarity\n'
         'review, neighbour comparison and reference station resampling.\n\n'
         'Use Edit > Error floors to inspect reported errors by period. Preview any\n'

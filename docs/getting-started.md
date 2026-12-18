@@ -49,7 +49,7 @@ for example `./EDITools "Survey A.mtd"` on Linux or `EDITools.exe "Survey A.mtd"
 on Windows. The reader accepts projects from both Windows x64 and Linux x86-64.
 Opening a project leaves the file unchanged.
 
-EDITools v1.2 saves projects in format 11, as v1.1 does. If you also use v1.0,
+EDITools v1.2.1 saves projects in format 11, as v1.1 and v1.2 do. If you also use v1.0,
 keep a copy of the original `.mtd` file before saving. That release cannot
 read format 11.
 

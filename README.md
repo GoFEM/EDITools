@@ -23,8 +23,8 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 ## Portable packages
 
-**Project compatibility** — EDITools v1.2 opens projects from Windows x64 and
-Linux x86-64. It saves format 11, the same format as v1.1. Keep a copy of
+**Project compatibility** — EDITools v1.2.1 opens projects from Windows x64 and
+Linux x86-64. It saves format 11, the same format as v1.1 and v1.2. Keep a copy of
 your original `.mtd` files if you still use v1.0, which cannot open format 11.
 
 Extract the entire package before starting `EDITools` on Linux or `EDITools.exe`
@@ -71,7 +71,7 @@ See the [development guide](docs/development.md) for the repository layout, view
 lifecycle, shared map and ribbon ownership, saved-state conventions, and checks.
 
 For pinned environments, checksums and distribution instructions, see
-[Rebuilding v1.2](docs/development.md#rebuilding-v12) and
+[Rebuilding v1.2.1](docs/development.md#rebuilding-v121) and
 [Building portable packages](docs/development.md#building-portable-packages).
 
 ## Contributing
