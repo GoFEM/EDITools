@@ -13,6 +13,8 @@ add_library(editools_data STATIC
   core/EDIFileReader.h
   core/EDIPeriodMerge.cpp
   core/EDIPeriodMerge.h
+  core/ErrorFloor.cpp
+  core/ErrorFloor.h
   core/FitStatistics.cpp
   core/FitStatistics.h
   core/ImpedanceAnalysis.cpp
@@ -101,6 +103,8 @@ add_library(editools_ui STATIC
   ui/analysis/StationComparisonWindow.h
   ui/dialogs/EDIImportDialog.cpp
   ui/dialogs/EDIImportDialog.h
+  ui/dialogs/ErrorFloorDialog.cpp
+  ui/dialogs/ErrorFloorDialog.h
   ui/dialogs/ExportGOFEMDialog.cpp
   ui/dialogs/ExportGOFEMDialog.h
   ui/dialogs/ExportGOFEMDialog.ui

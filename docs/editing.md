@@ -3,6 +3,7 @@
 [Guide contents](README.md) · [← Getting started](getting-started.md) · [Response analysis →](analysis.md)
 
 - [Component visibility](#component-visibility)
+- [Error floors and large errors](#error-floors-and-large-errors)
 - [Linked impedance and phase-tensor masks](#linked-impedance-and-phase-tensor-masks)
 - [Group masking](#group-masking)
 - [Auto masking](#auto-masking)
@@ -26,6 +27,45 @@ Each checkbox controls that plot's observed points, error bars and computed
 curves. Plots have independent visibility settings, saved with the project;
 data masks and fit statistics are unchanged. Partial tipper arrows are labeled
 with their selected direction, and toggling them preserves that projection.
+
+## Error floors and large errors
+
+Open **Edit → Error floors**. The minimum applies to every station and period,
+including masked values and disabled stations. At 5%, the minimum standard
+error for Zxx and Zxy is `0.05 × |Zxy|`, for Zyx and Zyy it is `0.05 × |Zyx|`,
+and for both tipper components it is 0.05 absolute. Larger reported errors
+are kept by default.
+
+1. Choose **Impedance (Ω)** or **Tipper (absolute)**. Select **All periods**
+   or a period in the table. **Reported** shows the input standard errors on
+   a logarithmic scale. **Current** shows what plots and exports use now.
+   The table counts real and imaginary parts separately, so one EDI
+   variance normally contributes two errors. Zero errors are counted
+   separately from the positive bars. Missing data and invalid errors are
+   excluded.
+2. To replace extreme errors, click the **Reported** histogram or enable
+   the corresponding **Replace** option and enter a positive cutoff such
+   as `1e10`. The two cutoffs are independent. An error strictly above the
+   cutoff uses the chosen floor, provided it is positive and finite.
+   A missing or zero reference impedance leaves the reported error in place.
+3. Check **After applying**, the replacement counts and the new maxima.
+   Orange marks errors that will use a lower value. Smaller errors give
+   the observations more weight in an inversion. Check for deliberately
+   downweighted data before applying.
+4. By default, the cutoff affects all periods. To edit just the displayed
+   period, check **Only replace at the selected period**. The percentage
+   minimum still applies survey-wide. Choose **Apply** for one undoable edit.
+
+The project keeps both reported and effective errors. To restore reported
+errors after reopening, clear **Keep existing replacements** and the
+replacement options. Set the minimum to 0% to remove the lower bound as well.
+The original files, observations and masks stay unchanged. EDITools propagates
+the effective uncertainties to [resistivity, phase and phase tensors](analysis.md#scalar-uncertainties).
+
+In an EDI file with `EMPTY=1e32`, a variance of `1e32` represents
+a missing error. A variance of `1e64` is a different number. Its square root
+is `1e32`, which gives approximately `1.26e29 Ω` after converting from
+`(mV/km)/nT`. Use the converted standard error when choosing a cutoff.
 
 ## Linked impedance and phase-tensor masks
 

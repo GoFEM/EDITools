@@ -63,6 +63,7 @@
 #include "app/WorkspaceController.h"
 #include "ui/workspace/WorkspaceView.h"
 #include "ui/dialogs/EDIImportDialog.h"
+#include "ui/dialogs/ErrorFloorDialog.h"
 #include "ui/SurveyReport.h"
 
 MainWindow::MainWindow(QWidget *parent) :
@@ -844,14 +845,11 @@ void MainWindow::on_actionGeographic_coordinates_triggered()
 
 void MainWindow::on_actionSet_error_floor_triggered()
 {
-  bool ok;
-  double error_floor = QInputDialog::getDouble(this, "Specify error floor",
-                                               "Error floor (in %):",
-                                               5, 0, 100, 2, &ok);
-  if(!ok || !session.survey) return;
-  session.survey->set_error_floor(error_floor / 100.);
-  session.history.recordErrorFloor(tr("Error floor"));
-
+  if(!session.survey) return;
+  ErrorFloorDialog dialog(*session.survey, this);
+  if(dialog.exec() != QDialog::Accepted) return;
+  session.survey->set_error_floor(dialog.options());
+  if(!session.history.recordErrorFloor(tr("Error floors"))) return;
   updatePlots();
   refreshAnalysisWindows();
 }

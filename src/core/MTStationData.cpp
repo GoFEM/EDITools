@@ -376,10 +376,8 @@ void MTStationData::calculate_phase_tensor()
 
 void MTStationData::set_error_floor(double val)
 {
-  error_floor = val;
-  apply_error_floor();
-  propagate_rho_phase_error();
-  propagate_phase_tensor_error();
+  // Imports also need the initial derived uncertainties, even at 0%.
+  apply_error_floor({val}, true);
 }
 
 void MTStationData::load_shared_errors()
@@ -398,22 +396,64 @@ void MTStationData::load_shared_errors()
   T_imag_err_floor = T_err_floor;
 }
 
-void MTStationData::apply_error_floor()
+// Preview and application visit the same scalars. Never read through
+// scalar_value here: a survey-wide floor also applies behind masks.
+template<class Station, class Visit>
+void MTStationData::visit_errors(Station &s, unsigned f, Visit visit)
 {
-  const auto effective = [](double measured, double floor) {
-    return measured >= 0. ? std::max(measured, floor) : measured;
+  const double period = 1. / s.freqs[f];
+  const auto scalar = [&](unsigned c, bool tipper, double reference, double value, double reported, auto &current) {
+    const bool valid = std::isfinite(value) && std::isfinite(reported) && reported >= 0.;
+    visit(ErrorFloor::Sample{period, reported, current, reference, tipper}, valid, current, c);
   };
-  for(size_t f = 0; f < freqs.size(); ++f) {
-    for(unsigned row = 0; row < 2; ++row) {
-      T_err_floor[row][f] = effective(T_err[row][f], error_floor);
-      T_imag_err_floor[row][f] = effective(T_imag_err[row][f], error_floor);
-      const double floor = std::abs(Z[row + 1][f]) * error_floor;
-      for(unsigned c = 2 * row; c < 2 * row + 2; ++c) {
-        Z_err_floor[c][f] = effective(Z_err[c][f], floor);
-        Z_imag_err_floor[c][f] = effective(Z_imag_err[c][f], floor);
-      }
+  for(unsigned row = 0; row < 2; ++row) {
+    scalar(row, true, 1., s.T[row][f].real(), s.T_err[row][f], s.T_err_floor[row][f]);
+    scalar(row, true, 1., s.T[row][f].imag(), s.T_imag_err[row][f], s.T_imag_err_floor[row][f]);
+    const double reference = std::abs(s.Z[row + 1][f]);
+    for(unsigned c = 2 * row; c < 2 * row + 2; ++c) {
+      scalar(c, false, reference, s.Z[c][f].real(), s.Z_err[c][f], s.Z_err_floor[c][f]);
+      scalar(c, false, reference, s.Z[c][f].imag(), s.Z_imag_err[c][f], s.Z_imag_err_floor[c][f]);
     }
   }
+}
+
+std::vector<ErrorFloor::Sample> MTStationData::error_samples() const
+{
+  std::vector<ErrorFloor::Sample> result;
+  result.reserve(12 * freqs.size());
+  for(unsigned f = 0; f < freqs.size(); ++f)
+    visit_errors(*this, f, [&](const ErrorFloor::Sample &sample, bool valid, double, unsigned) {
+      if(valid) result.push_back(sample);
+    });
+  return result;
+}
+
+void MTStationData::set_error_floor(const ErrorFloor::Options &options)
+{
+  apply_error_floor(options, false);
+}
+
+void MTStationData::apply_error_floor(const ErrorFloor::Options &options, bool initialize)
+{
+  options.validate();
+  for(unsigned f = 0; f < freqs.size(); ++f) {
+    std::array<bool, 4> changed{};
+    visit_errors(*this, f, [&](const ErrorFloor::Sample &sample, bool valid, double &current, unsigned c) {
+      const double next = valid ? sample.adjusted(options) : sample.reported;
+      if(!initialize) {
+        if(!valid || current == next) return;
+        // Keep the exact stored floor when only the platform rounding of
+        // |Z| differs. Interpolated samples may still need a genuine raise.
+        if(error_floor == options.fraction && current != sample.reported && next != sample.reported &&
+           sample.replaced() == (next < sample.reported) &&
+           std::abs(current - next) <= 4. * std::numeric_limits<double>::epsilon() * next) return;
+      }
+      current = next;
+      if(!sample.tipper) changed[c] = true;
+    });
+    propagate_errors(f, changed);
+  }
+  error_floor = options.fraction;
 }
 
 const std::vector<RealDataType> &MTStationData::linked_mask_types(RealDataType type)
@@ -513,32 +553,28 @@ std::set<RealDataType> MTStationData::active_types() const
   return types;
 }
 
-void MTStationData::propagate_rho_phase_error()
+void MTStationData::propagate_errors(unsigned f, const std::array<bool, 4> &components)
 {
-  for(size_t c = 0; c < Z.size(); ++c)
-    for(size_t f = 0; f < freqs.size(); ++f) {
-      const auto z = Z[c][f];
-      const double sx = Z_err_floor[c][f], sy = Z_imag_err_floor[c][f];
-      Rho_err[c][f] = std::hypot(z.real() * sx, z.imag() * sy) / (mu0 * M_PI * freqs[f]);
-      Phs_err[c][f] = 180. / M_PI * std::hypot(z.imag() * sx, z.real() * sy) / std::norm(z);
-    }
-}
+  if(std::none_of(components.begin(), components.end(), [](bool changed) { return changed; })) return;
+  for(unsigned c = 0; c < Z.size(); ++c) {
+    if(!components[c]) continue;
+    const auto z = Z[c][f];
+    const double sx = Z_err_floor[c][f], sy = Z_imag_err_floor[c][f];
+    Rho_err[c][f] = std::hypot(z.real() * sx, z.imag() * sy) / (mu0 * M_PI * freqs[f]);
+    Phs_err[c][f] = 180. / M_PI * std::hypot(z.imag() * sx, z.real() * sy) / std::norm(z);
+  }
 
-void MTStationData::propagate_phase_tensor_error()
-{
   // For Phi = X^-1 Y, dPhi = X^-1 (dY - dX Phi). Each real and imaginary
   // measurement contributes independently, even when their errors differ.
-  for(unsigned f = 0; f < freqs.size(); ++f) {
-    const auto inverse = inverse_real(Z, f);
-    for(unsigned k = 0; k < 2; ++k)
-      for(unsigned l = 0; l < 2; ++l) {
-        double error = 0.;
-        for(unsigned i = 0; i < 2; ++i) {
-          error = std::hypot(error, inverse(k,i) * Z_imag_err_floor[2*i + l][f]);
-          for(unsigned j = 0; j < 2; ++j)
-            error = std::hypot(error, inverse(k,i) * PT[2*j + l][f] * Z_err_floor[2*i + j][f]);
-        }
-        PT_err[2*k + l][f] = error;
+  const auto inverse = inverse_real(Z, f);
+  for(unsigned k = 0; k < 2; ++k)
+    for(unsigned l = 0; l < 2; ++l) {
+      double error = 0.;
+      for(unsigned i = 0; i < 2; ++i) {
+        error = std::hypot(error, inverse(k,i) * Z_imag_err_floor[2*i + l][f]);
+        for(unsigned j = 0; j < 2; ++j)
+          error = std::hypot(error, inverse(k,i) * PT[2*j + l][f] * Z_err_floor[2*i + j][f]);
       }
-  }
+      PT_err[2*k + l][f] = error;
+    }
 }

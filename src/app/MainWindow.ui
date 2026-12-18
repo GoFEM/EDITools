@@ -240,6 +240,9 @@
    <property name="text">
     <string>Set error floor</string>
    </property>
+   <property name="toolTip">
+    <string>Review reported errors by period, set the minimum error and optionally replace extreme errors with the floor.</string>
+   </property>
   </action>
   <action name="actionShow_error_bars">
    <property name="checkable">

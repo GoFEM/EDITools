@@ -81,6 +81,7 @@ public:
   std::vector<double> get_unique_periods() const;
 
   void set_error_floor(double error_floor);
+  void set_error_floor(const ErrorFloor::Options &options);
 
   unsigned n_stations() const;
 

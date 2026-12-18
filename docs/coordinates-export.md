@@ -136,8 +136,9 @@ project for comparison.
 
 Both formats use the same data preparation and validation. GoFEM keeps complex
 real/imaginary pairs together and uses positive-up receiver elevation; native
-output uses positive-down elevation. Valid zero tippers are retained, and tipper
-errors retain measured uncertainty when it exceeds the configured floor.
+output uses positive-down elevation. Valid zero tippers are retained. Both
+formats use the effective standard errors, including any
+[error floors and replacements](editing.md#error-floors-and-large-errors).
 Period selection is exact, close-frequency collisions are diagnosed, and receiver
 companions contain only stations with exported observations.
 

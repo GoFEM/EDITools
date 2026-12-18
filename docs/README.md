@@ -16,6 +16,7 @@
 ### [Editing and masking](editing.md)
 
 - [Component visibility](editing.md#component-visibility)
+- [Error floors and large errors](editing.md#error-floors-and-large-errors)
 - [Linked impedance and phase-tensor masks](editing.md#linked-impedance-and-phase-tensor-masks)
 - [Group masking](editing.md#group-masking)
 - [Auto masking](editing.md#auto-masking)

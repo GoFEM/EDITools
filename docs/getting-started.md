@@ -130,8 +130,8 @@ remain missing without discarding valid outputs from other channels.
 
 The impedance reader accepts `NFREQ` attributes on frequency headers and
 Fortran-style `D` exponents. Missing tipper channels stay unavailable.
-Measured zeros are preserved, and a tipper error floor keeps larger measured
-uncertainties. A truncated data block prevents import.
+Measured zeros are preserved. [Error floors](editing.md#error-floors-and-large-errors)
+retain larger measured uncertainties by default. A truncated data block prevents import.
 
 After selecting EDI files, the import preview shows station/sample counts, the
 period range, the distinct-period count before and after merging, and a table

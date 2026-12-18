@@ -222,7 +222,8 @@ struct PeriodResamplingAccess {
         }
       }
       output.calculate_apparent_resistivity(); output.calculate_phase(); output.calculate_phase_tensor();
-      output.propagate_rho_phase_error(); output.propagate_phase_tensor_error();
+      for(unsigned f = 0; f < output.freqs.size(); ++f)
+        output.propagate_errors(f, {true, true, true, true});
       for(unsigned f = 0; f < output.freqs.size(); ++f) {
         const double target = 1. / output.freqs[f];
         auto &v = values[f];

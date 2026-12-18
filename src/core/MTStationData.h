@@ -17,6 +17,7 @@
 #include <boost/serialization/version.hpp>
 
 #include "core/Datum.h"
+#include "core/ErrorFloor.h"
 
 using dvector = std::vector<double>;
 using cvector = std::vector<std::complex<double>>;
@@ -114,6 +115,10 @@ public:
   void calculate_phase_tensor();
 
   void set_error_floor(double val);
+  void set_error_floor(const ErrorFloor::Options &options);
+  double error_floor_fraction() const { return error_floor; }
+  // Valid reported scalar errors, including masked and disabled data.
+  std::vector<ErrorFloor::Sample> error_samples() const;
 
   // Sensor sign correction in the stored x/y basis, at every period (including
   // masked samples). Errors, error floors, masks and apparent resistivity stay
@@ -143,9 +148,10 @@ private:
   bool scalar_sample(RealDataType type, unsigned index, double &value, double &error) const;
   std::vector<bool> &mask_for(RealDataType type);
   void load_shared_errors();
-  void apply_error_floor();
-  void propagate_rho_phase_error();
-  void propagate_phase_tensor_error();
+  template<class Station, class Visit>
+  static void visit_errors(Station &station, unsigned frequency, Visit visit);
+  void apply_error_floor(const ErrorFloor::Options &options, bool initialize);
+  void propagate_errors(unsigned frequency, const std::array<bool, 4> &components);
 
   template<class Archive>
   void serialize(Archive & ar, const unsigned int version)

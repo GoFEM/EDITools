@@ -40,7 +40,7 @@ editools_add_test(project_file_test project_file editools_ui 30 ui_test_main.cpp
 add_library(workflow_fixtures STATIC workflows/UiFixtures.cpp workflows/ReportFixtures.cpp)
 target_link_libraries(workflow_fixtures PUBLIC editools_ui)
 editools_add_test(workflows/response_plot_test response_plots workflow_fixtures 60 ui_test_main.cpp)
-foreach(workflow IN ITEMS edi_project_workflow fit_statistics linked_masks period_maps
+foreach(workflow IN ITEMS edi_project_workflow error_floor fit_statistics linked_masks period_maps
                           station_navigation survey_report tf_view workspace_tabs)
   editools_add_test(workflows/${workflow}_test ${workflow} workflow_fixtures 60 ui_test_main.cpp)
 endforeach()

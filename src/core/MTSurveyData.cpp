@@ -107,7 +107,7 @@ void MTSurveyData::restore_response_errors()
     data.Z_imag_err = std::move(raw.Z_imag_err);
     data.T_err = std::move(raw.T_err);
     data.T_imag_err = std::move(raw.T_imag_err);
-    data.apply_error_floor();
+    data.set_error_floor(data.error_floor);
     data.Rho_err = std::move(raw.Rho_err);
     data.Phs_err = std::move(raw.Phs_err);
     data.PT_err = std::move(raw.PT_err);
@@ -229,10 +229,13 @@ std::vector<double> MTSurveyData::get_unique_periods() const
 void MTSurveyData::set_error_floor(double error_floor)
 {
   for(auto &station: m_stations_data)
-  {
-    MTStationData &data = station.second;
-    data.set_error_floor(error_floor);
-  }
+    station.second.set_error_floor(error_floor);
+}
+
+void MTSurveyData::set_error_floor(const ErrorFloor::Options &options)
+{
+  for(auto &station: m_stations_data)
+    station.second.set_error_floor(options);
 }
 
 unsigned MTSurveyData::n_stations() const
