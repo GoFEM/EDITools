@@ -1,4 +1,5 @@
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/StationMarkers.h"
 #include "ui/maps/SurveyMapPlot.h"
 #include <QTableWidget>
 #include <QHeaderView>
@@ -18,6 +19,21 @@
 
 namespace {
 QColor arrowColor(bool imaginary) { return imaginary ? QColor("#c2410c") : QColor("#111827"); }
+
+// Keep impedance values on the scientific color scale. The outline carries
+// the station marker, even when the displayed data come from a response.
+class ImpedanceMarker final : public QCPItemTracer {
+public:
+  ImpedanceMarker(QCustomPlot *plot, const StationMarker &marker) : QCPItemTracer(plot), marker(marker) {}
+private:
+  void draw(QCPPainter *painter) override {
+    if(!marker.custom()) return QCPItemTracer::draw(painter);
+    auto symbol = StationMarkers::quantitative(marker, brush().color());
+    symbol.applyTo(painter, pen());
+    symbol.drawShape(painter, position->pixelPosition());
+  }
+  StationMarker marker;
+};
 }
 
 PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed, bool central)
@@ -132,7 +148,9 @@ PeriodMapWindow::PeriodMapWindow(QWidget *parent, std::function<void()> changed,
   plot->plotLayout()->addElement(2, 0, note);
   plot->xAxis->setLabel(tr("Easting (km)")); plot->yAxis->setLabel(tr("Northing (km)"));
   plot->legend->setVisible(true); plot->legend->setBrush(Qt::white);
-  plot->axisRect()->insetLayout()->setInsetAlignment(0, Qt::AlignRight | Qt::AlignTop);
+  // The elevation scale occupies the upper right, even when the terrain is
+  // switched on after the map has been drawn.
+  plot->axisRect()->insetLayout()->setInsetAlignment(0, Qt::AlignLeft | Qt::AlignTop);
   if(!central) layout->addWidget(plot, 1);
   else {
     setCentralMaps({plot}, {}, tr("Map tools"));
@@ -477,9 +495,17 @@ void PeriodMapWindow::updateMap(bool fit)
   const double requested = period->currentData().toDouble();
   unsigned nTensor = 0, nReal = 0, nImag = 0, nScalar = 0, matchingPeriods = 0;
   QVector<double> stationX, stationY;
+  StationMarkers::Groups groups;
+  int largest = 0;
   for(auto &site: sites) {
     stationX.push_back(site.position.x()); stationY.push_back(site.position.y());
     site.details = QString::fromStdString(site.name);
+    const auto &style = survey->get_station_data(site.name).marker();
+    if(style.custom()) {
+      groups[style].append(site.position);
+      largest = std::max(largest, style.size);
+      site.details += "\n" + StationMarkers::name(style);
+    }
     const auto *station = data && data->is_station_present(site.name) ? &data->get_station_data(site.name) : nullptr;
     const int index = station ? MTMapData::nearest_period(station->frequencies(), requested, tolerance->value() / 100.) : -1;
     if(index >= 0 && survey->is_active(site.name) && station->active()) {
@@ -491,7 +517,7 @@ void PeriodMapWindow::updateMap(bool fit)
           ImpedanceAnalysis::Quantity(colorBy->currentData().toInt()), index);
         const double value = resistivityColors() ? sample.resistivity() : sample.phase();
         if(std::isfinite(value) && (!resistivityColors() || value > 0.)) {
-          auto *marker = new QCPItemTracer(plot);
+          auto *marker = new ImpedanceMarker(plot, style);
           marker->setLayer("axes");
           marker->setObjectName("impedanceMarker_" + QString::fromStdString(site.name));
           marker->setProperty("stationName", QString::fromStdString(site.name));
@@ -525,7 +551,8 @@ void PeriodMapWindow::updateMap(bool fit)
     if(names->isChecked()) {
       auto *label = new QCPItemText(plot); label->setObjectName("periodMapLabel_" + QString::fromStdString(site.name));
       label->position->setCoords(site.position); label->setText(QString::fromStdString(site.name));
-      label->setPositionAlignment(Qt::AlignLeft | Qt::AlignBottom); label->setPadding(QMargins(4, 0, 0, 3));
+      label->setPositionAlignment(Qt::AlignLeft | Qt::AlignBottom);
+      label->setPadding(QMargins(style.custom() ? style.size / 2 + 2 : 4, 0, 0, 3));
       label->setFont(QFont(font().family(), 8)); label->setSelectable(false);
     }
   }
@@ -533,11 +560,13 @@ void PeriodMapWindow::updateMap(bool fit)
   stations->setObjectName("mapStations");
   stations->setLineStyle(QCPGraph::lsNone); stations->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssDisc, QColor("#888888"), 3));
   stations->setSelectable(QCP::stNone); stations->removeFromLegend();
+  StationMarkers::draw(plot, groups);
   selectionGraph = plot->addGraph(); selectionGraph->setObjectName("mapSelectedStations");
   selectionGraph->setLayer("axes"); selectionGraph->setLineStyle(QCPGraph::lsNone);
   selectionGraph->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssCircle, QPen(QColor("#2563eb"), 2), Qt::NoBrush, 13));
+  if(largest) selectionGraph->setScatterStyle(StationMarkers::selection(std::max(largest, 10), QColor("#2563eb")));
   selectionGraph->setSelectable(QCP::stNone); selectionGraph->removeFromLegend();
-  plot->legend->setVisible(realArrows->isChecked() || imagArrows->isChecked());
+  plot->legend->setVisible(!groups.empty() || realArrows->isChecked() || imagArrows->isChecked());
   for(bool imaginary: {false, true}) if((imaginary ? imagArrows : realArrows)->isChecked()) {
     auto *key = plot->addGraph(); key->setName(imaginary ? tr("Imaginary induction") : tr("Real induction"));
     key->setPen(QPen(arrowColor(imaginary), arrowWidth->value())); key->setSelectable(QCP::stNone);
@@ -681,7 +710,7 @@ void PeriodMapWindow::setDisplaySettings(const DisplaySettings &s)
   std::vector<std::unique_ptr<QSignalBlocker>> blockers;
   for(auto *control: controls) blockers.emplace_back(new QSignalBlocker(control));
   background->setLayers(s.mapLayers);
-  for(auto *action: control<QToolButton>("mapLayers")->menu()->actions()) if(action->isCheckable()) {
+  for(auto *action: control<QToolButton>("mapLayers")->menu()->actions()) if(action->isCheckable() && action->data().isValid()) {
     const QSignalBlocker block(action); action->setChecked(s.mapLayers & action->data().toInt());
   }
   tolerance->setValue(s.tolerancePercent); ellipseSize->setValue(s.ellipseKm); arrowSize->setValue(s.arrowKm);

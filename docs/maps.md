@@ -2,10 +2,41 @@
 
 [Guide contents](README.md) · [← Response analysis](analysis.md) · [Profile analysis →](profiles.md)
 
+- [Station markers](#station-markers)
 - [Station, induction-vector and phase-tensor maps](#station-induction-vector-and-phase-tensor-maps)
 - [Geographic map layers](#geographic-map-layers)
   - [Data setup for source builds](#data-setup-for-source-builds)
   - [OpenStreetMap online basemap](#openstreetmap-online-basemap)
+
+## Station markers
+
+When two surveys overlap, give the new stations a distinct symbol as you import them.
+
+1. Choose **Project → EDI stations** and select the new files.
+2. Under **Markers for new stations**, choose **New marker**. Pick a shape,
+   color and size, then enter an optional **Legend label** such as *North ridge*.
+   The color list includes **Choose color…** for custom colors.
+3. Click **Import**. The marker applies to the new stations in all three period
+   modes. Existing stations and skipped duplicates keep their markers. To add
+   another batch to *North ridge*, choose that marker in the **Marker** list.
+
+To style existing stations, **Ctrl-click** individual rows or **Shift-click**
+a range in the station table. Right-click the selection and choose **Station
+markers…**, or use **Map → Station markers**. Click **Apply**. The row checkboxes
+still control whether a station is enabled. Stations without coordinates keep
+their markers in the table.
+
+**Select same marker** selects all stations matching the current row's shape,
+color, size and legend label. This works even after sorting. Editing a subset
+changes only the selected rows. Choose **Default** to restore the usual symbols,
+or **Undo** to reverse the whole edit. Save the project to keep your choices.
+
+The station map shows a red ring around the selection when custom markers
+are present. The legend shows up to six marker entries and a count of any
+others. Hover over a station row to see its full marker details. On impedance
+and station RMS maps, the outline identifies the survey and the fill follows
+the numerical color scale. The survey PDF includes station markers. Data
+exports, measurements, masks and station names are unchanged.
 
 ## Station, induction-vector and phase-tensor maps
 
@@ -89,16 +120,17 @@ The tensor geometry follows
 
 ## Geographic map layers
 
-Available Natural Earth layers are enabled by default: coastlines, country and
-state/province boundaries, rivers and lakes. Use **Map layers…** to turn individual
-layers off. OpenStreetMap remains optional and starts disabled.
+Open **Map layers…** below the survey map to show or hide individual layers.
+**Topography** becomes available after you [load an elevation grid](coordinates-export.md#topography).
+Its checkmark follows **Show** in the topography dialog and applies across the
+survey, period and fit maps. Hiding the grid keeps it loaded, with its display
+settings and station heights unchanged.
 
-**Map layers…** adds optional coastlines, country boundaries, state/province
-boundaries, and rivers/lakes to station maps, RMS maps and period maps. Each layer
-has one checkbox. Report export has the same menu and applies its choices to all
-maps in the PDF. Its initial selection follows the main station map.
+Available Natural Earth layers start enabled. OpenStreetMap starts disabled.
+Report export has its own layer menu and **Topography** checkbox for all maps
+in the PDF. Its initial selection follows the main station map.
 Period maps inherit the main map's layer and station-name choices when first
-opened. Their **Map layers…** menu then controls backgrounds independently.
+opened. Their **Map layers…** menu then controls Natural Earth and OpenStreetMap independently.
 The project saves the offline survey layers. Online tiles on the survey map
 must be enabled explicitly when you reopen a project.
 

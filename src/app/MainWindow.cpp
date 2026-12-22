@@ -52,6 +52,7 @@
 #include "ui/dialogs/ExportPreview.h"
 #include "ui/masking/GroupMaskDialog.h"
 #include "ui/masking/AutoMaskWorkflow.h"
+#include "ui/masking/AutoMaskDialog.h"
 #include "ui/dialogs/SurveyCoordinatesDialog.h"
 #include "ui/workspace/SurveyHistory.h"
 #include "ui/workspace/CommandRibbon.h"
@@ -63,6 +64,7 @@
 #include "app/WorkspaceController.h"
 #include "ui/workspace/WorkspaceView.h"
 #include "ui/dialogs/EDIImportDialog.h"
+#include "ui/dialogs/StationMarkerEditor.h"
 #include "ui/dialogs/ErrorFloorDialog.h"
 #include "ui/SurveyReport.h"
 
@@ -151,8 +153,10 @@ MainWindow::MainWindow(QWidget *parent) :
   connect(topography, &QAction::triggered, this, [this] {
     if(!session.survey) { QMessageBox::information(this,tr("Topography"),tr("Load a survey first.")); return; }
     try {
-      TopographyDialog dialog(this,*session.survey,[this] {
-        mapBackground->setTopography(session.survey->topography());ui->mapPlot->replot();refreshAnalysisWindows();
+      TopographyDialog dialog(this, *session.survey, [this] {
+        syncTopography();
+        ui->mapPlot->replot();
+        refreshAnalysisWindows();
       });
       dialog.exec();
       session.history.recordTerrain(tr("Topography / elevations"));
@@ -166,6 +170,20 @@ MainWindow::MainWindow(QWidget *parent) :
   mapStationNames->setObjectName("stationMapNames");
   mapActions->addWidget(mapStationNames);
   auto *layersButton = MapBackground::button(mapControls, mapBackground->layers(), [this](int layers) { mapBackground->setLayers(layers); ui->mapPlot->replot(); });
+  topographyVisible = new QAction(tr("Topography"), layersButton->menu());
+  topographyVisible->setObjectName("mapLayerTopography");
+  topographyVisible->setCheckable(true);
+  topographyVisible->setEnabled(false);
+  topographyVisible->setToolTip(tr("Show or hide the loaded elevation grid on all survey maps. Load a grid in Map → Topography first."));
+  MapBackground::addTopographyToggle(layersButton, topographyVisible);
+  connect(topographyVisible, &QAction::toggled, this, [this](bool visible) {
+    if(!session.survey || !session.survey->topography().grid ||
+       session.survey->topography().style.visible == visible) return;
+    session.survey->topography().style.visible = visible;
+    session.history.recordTerrain(visible ? tr("Show topography") : tr("Hide topography"),
+                                  [this] { refreshTopography(); });
+    refreshTopography();
+  });
   mapActions->addWidget(layersButton);
   auto *layersAction = ui->menuCoordinates->addAction(tr("Map layers…"));
   layersAction->setObjectName("actionMap_layers");
@@ -222,6 +240,10 @@ MainWindow::MainWindow(QWidget *parent) :
   connect(ui->stationList->model(), &QAbstractItemModel::layoutChanged, this, [this] { updateActionAvailability(); });
   connect(autoMaskWorkflow, &AutoMaskWorkflow::masksApplied, this, [this] { updatePlots(false); refreshAnalysisWindows(); });
   connect(autoMaskWorkflow, &AutoMaskWorkflow::reviewRequested, this, [this] { workspace->openWorkspace("automask"); });
+  connect(autoMaskWorkflow, &AutoMaskWorkflow::findingsRequested, this, [this] {
+    if(auto *review = qobject_cast<AutoMaskReview *>(workspace->openWorkspace("automask", true)))
+      review->analyzeCurrent();
+  });
   connect(autoMaskWorkflow, &AutoMaskWorkflow::settingsRequested, this, [this] { workspace->showTF(); ribbon->showPage("Mask settings"); });
 
   connect(autoMaskWorkflow, &AutoMaskWorkflow::navigateRequested, this,
@@ -316,7 +338,9 @@ void MainWindow::setupTransferFunctionView()
   auto font = stationHeading->font(); font.setBold(true);
   if(font.pointSizeF() > 0) font.setPointSizeF(font.pointSizeF() + 2);
   stationHeading->setFont(font);
-  layout->addWidget(stationHeading); layout->addWidget(ui->splitter_4, 1);
+  layout->addWidget(stationHeading);
+  layout->addWidget(autoMaskWorkflow->reviewBanner());
+  layout->addWidget(ui->splitter_4, 1);
   ui->splitter_2->setOrientation(Qt::Vertical);
   ui->splitter->setOrientation(Qt::Vertical);
   for(int i = 0; i < 2; ++i) plotHandlers[i]->set_split_components(true);
@@ -336,8 +360,11 @@ void MainWindow::updateActionAvailability()
 {
   const bool hasData = session.survey && session.survey->n_stations();
   for(auto *action : surveyActions) action->setEnabled(hasData);
-  if(auto *action = findChild<QAction *>("actionGroup_masking"))
-    action->setEnabled(hasData && !ui->stationList->selectedItems().isEmpty());
+  const bool selected = hasData && !ui->stationList->selectedItems().isEmpty();
+  for(const auto *name : {"actionGroup_masking", "actionStation_markers"})
+    if(auto *action = findChild<QAction *>(name)) action->setEnabled(selected);
+  if(auto *action = findChild<QAction *>("actionSelect_same_marker"))
+    action->setEnabled(hasData && ui->stationList->currentItem());
   ui->actionSave_project->setEnabled(bool(session.survey));
   ui->actionSave_as_PDF->setEnabled(hasData && ui->stationList->currentItem());
   if(autoMaskWorkflow) {
@@ -492,6 +519,27 @@ void MainWindow::on_actionLoad_EDI_triggered()
   }
 }
 
+void MainWindow::syncTopography()
+{
+  const auto &terrain = session.survey->topography();
+  mapBackground->setTopography(terrain);
+  topographyVisible->setEnabled(bool(terrain.grid));
+  topographyVisible->setChecked(terrain.grid && terrain.style.visible);
+}
+
+void MainWindow::refreshTopography()
+{
+  syncTopography();
+  ui->mapPlot->replot();
+  // Toggling a loaded raster does not require recomputing fits or rebuilding
+  // any station overlays. Hidden tabs use the same state on their next paint.
+  for(auto *background : findChildren<MapBackground *>()) {
+    if(background == mapBackground) continue;
+    background->setTopography(session.survey->topography());
+    if(background->parentPlot()->isVisible()) background->parentPlot()->replot();
+  }
+}
+
 void MainWindow::updateMap()
 {
   if(!session.survey) return;
@@ -524,7 +572,7 @@ void MainWindow::updateMap()
     mapCenterUtm->setChecked(session.survey->coordinates().centered);
   }
   mapBackground->setCoordinates(view);
-  mapBackground->setTopography(session.survey->topography());
+  syncTopography();
   const auto &coordinates = view.utm ? view : session.survey->coordinates();
   mapHandler->set_coordinate_labels(view.utm, view.centered);
   coordinateInfoLabel->setText(coordinates.utm ?
@@ -533,7 +581,7 @@ void MainWindow::updateMap()
       .arg(coordinates.origin_easting, 0, 'f', 3).arg(coordinates.origin_northing, 0, 'f', 3) :
     tr("Latitude / longitude (degrees)"));
   coordinateInfoLabel->setToolTip(QString::fromStdString(coordinates.description()));
-  mapHandler->set_data(locations, session.survey->get_stations_names());
+  mapHandler->set_data(locations, *session.survey);
   workspace->syncCentralMap(true);
   on_stationList_itemSelectionChanged();
   if(auto *view = workspace->activeAnalysis()) view->setSharedMapActive(true, mapCoordinates);
@@ -610,6 +658,9 @@ void MainWindow::stationSelected(const QCPDataSelection &selection)
   if(selection.isEmpty()) return;
   const auto name = QString::fromStdString(mapHandler->station_name(selection.dataRange().begin()));
   navigator->select(name);
+  // The list owns the selection. A subsequent click on this point must still
+  // work after the user navigates elsewhere in the table.
+  ui->mapPlot->graph(0)->setSelection(QCPDataSelection());
 }
 
 void MainWindow::maskDataType(bool on)
@@ -781,7 +832,7 @@ void MainWindow::on_actionDecimate_triggered()
     return;
 
   session.survey->decimate();
-  navigator->updatePeriods(*session.survey);
+  navigator->updateDetails(*session.survey);
   session.history.recordDecimation(tr("Decimate periods"));
   updatePlots();
   refreshAnalysisWindows();
@@ -908,6 +959,31 @@ void MainWindow::setupListContextMenu()
   QMenu* mask_menu = listContextMenu->addMenu(tr("Mask"));
   listContextMenu->addAction(findChild<QAction *>("actionGroup_masking"));
   listContextMenu->addAction(findChild<QAction *>("actionAuto_masking"));
+  auto *markers = listContextMenu->addAction(tr("Station markers…"));
+  markers->setObjectName("actionStation_markers");
+  markers->setToolTip(tr("Choose a map symbol, color, size and legend label for the selected rows. Ctrl-click or Shift-click to select several stations."));
+  connect(markers, &QAction::triggered, this, [this] {
+    if(!session.survey) return;
+    const auto names = navigator->selected();
+    const auto marker = editStationMarkers(this, *session.survey, names);
+    if(!marker) return;
+    session.survey->set_station_markers(names, *marker);
+    const auto refresh = [this] {
+      navigator->updateDetails(*session.survey);
+      mapHandler->set_markers(*session.survey);
+      refreshAnalysisWindows();
+    };
+    if(session.history.recordMarkers(tr("Change station markers"), names, refresh)) refresh();
+  });
+  auto *same = listContextMenu->addAction(tr("Select same marker"));
+  same->setObjectName("actionSelect_same_marker");
+  same->setToolTip(tr("Select all stations with the current station's marker and legend label."));
+  connect(same, &QAction::triggered, this, [this] {
+    if(session.survey) navigator->selectMatchingMarker(*session.survey);
+  });
+  ui->menuCoordinates->addAction(markers);
+  ui->menuCoordinates->addAction(same);
+  listContextMenu->addSeparator();
   auto *remove = listContextMenu->addAction(tr("Delete"), this, &MainWindow::deleteStations);
   remove->setObjectName("actionDelete_stations");
   remove->setIcon(commandIcon("delete"));
@@ -1027,7 +1103,7 @@ void MainWindow::refreshAnalysisWindows()
   if(workspace) workspace->refresh();
 }
 
-void MainWindow::openSurveyCopy(std::shared_ptr<MTSurveyData> data)
+MainWindow *MainWindow::openSurveyCopy(std::shared_ptr<MTSurveyData> data)
 {
   auto *window = new MainWindow;
   window->setAttribute(Qt::WA_DeleteOnClose);
@@ -1043,6 +1119,7 @@ void MainWindow::openSurveyCopy(std::shared_ptr<MTSurveyData> data)
   const auto name = QString::fromStdString(window->session.survey->get_survey_name()).trimmed();
   window->setWindowTitle(tr("EDITools — %1").arg(name.isEmpty() ? tr("Survey copy") : name));
   window->show();
+  return window;
 }
 
 void MainWindow::on_actionPeriod_maps_triggered() { workspace->openWorkspace("map"); }

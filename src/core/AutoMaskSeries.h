@@ -8,6 +8,9 @@ namespace detail {
 struct Sample {
   double period, frequency;
   std::array<double, 2> value{{NAN, NAN}}, errors{{NAN, NAN}};
+  unsigned index = 0;
+  bool masked = false;
+  SourceSample source;
 };
 using Curve = std::vector<Sample>;
 inline bool error(double e) { return std::isfinite(e) && e > 0.; }

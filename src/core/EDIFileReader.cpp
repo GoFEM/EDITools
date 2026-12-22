@@ -328,6 +328,8 @@ void EDIFileReader::read_mtsect_section(std::istringstream &ss)
             throw std::runtime_error("MT block " + block.first + " does not match FREQ.");
 
     station_data.set_size(frequencies.size(), true);
+    if(head_options.count("EMPTY") && std::isfinite(empty_value))
+        station_data.edi_empty_error = {{std::abs(empty_value) * impedanceFactor, std::abs(empty_value)}};
     station_data.freqs = std::move(frequencies);
     bool hasData = false;
     auto assign = [&](const Component &in, cvector &values, dvector &errors, double factor) {

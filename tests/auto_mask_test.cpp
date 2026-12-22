@@ -229,6 +229,20 @@ void rhoSupport(const QString &directory) {
   }
   run.get_station_data("A").set_data_mask(RealZxy, 1./256., false);
   result = AutoMask::analyse(run, {"A"});
+  const auto curve = ImpedanceAnalysis::curve(run.get_station_data("A"), ImpedanceAnalysis::Quantity::XY);
+  for(const auto &band : {std::vector<ImpedanceAnalysis::Sample>(curve.begin(), curve.begin()+8),
+                          std::vector<ImpedanceAnalysis::Sample>(curve.begin()+9, curve.end())}) {
+    const auto fit = ImpedanceAnalysis::rhoPlus(band);
+    for(unsigned j = 0; j < fit.observed.size(); ++j) {
+      const auto &p = point(result, 1./fit.observed[j].period);
+      const double score = std::max(std::abs(fit.rhoResidual[j]), std::abs(fit.phaseResidual[j]));
+      check(fit.converged && fit.gridStable ? std::abs(p.scores[0]-score) < 1.e-10 : !std::isfinite(p.scores[0]),
+            "Native Rho+ fit crossed a masked period");
+    }
+  }
+  AutoMask::Options legacy;
+  legacy.policy = AutoMask::Policy::Legacy;
+  result = AutoMask::analyse(run, {"A"}, legacy);
   for(double f : {1./128., 1./512.})
     check(point(result, f).rhoRunLength == 1, "Rho+ run bridged a masked period");
 }
@@ -394,6 +408,8 @@ void noisyTail(const QString &directory) {
       check(d, "Uncertainty review did not open");
       for(unsigned k : {0u, 1u, 2u, 4u})
         control<QCheckBox>(*d, ("autoMaskCriterion" + QString::number(k)).toUtf8().constData())->setChecked(false);
+      for(const auto *id : {"autoMaskSourceErrors", "autoMaskShapes", "autoMaskPolarity"})
+        control<QCheckBox>(*d, id)->setChecked(false);
       auto *analyse = control<QPushButton>(*d, "autoMaskAnalyze"), *apply = control<QPushButton>(*d, "autoMaskApply");
       auto *table = control<QTableWidget>(*d, "autoMaskCandidates");
       analyse->click();
@@ -504,7 +520,17 @@ void workflow(const QString &directory) {
   };
   for(const auto *name : {"actionAuto_mask_check0", "actionAuto_mask_check1", "actionAuto_mask_check2"}) action(name)->setChecked(false);
   action("actionAuto_mask_preview")->setChecked(true); waitPreview();
+  check(markers(tip) == 0 && markers(rho) == 2, "Review-only tipper errors nominated a mask");
+  auto stripes = [&] {
+    int count = 0;
+    for(int i = 0; i < tip->itemCount(); ++i) count += tip->item(i)->objectName() == "autoMaskReviewBand";
+    return count;
+  };
+  check(stripes() == 1 && status->text().contains("low precision"), "Review-only tipper marker missing or duplicated");
+  control<QComboBox>(window, "autoMaskTipperAction")->setCurrentIndex(1);
+  waitPreview();
   check(markers(rho) == 2 && markers(phase) == 2 && markers(tip) == 2 && markers(pt) == 1, "Main plots omitted candidates or linked markers");
+  check(!stripes(), "Out-of-date tipper review strip left on TF plots");
   check(!action("actionUndo")->isEnabled(), "Preview wrote history");
   rho->xAxis->setRange(2., 100.); rho->yAxis->setRange(1., 1000.);
   action("actionAuto_mask_Tzx")->setChecked(false); waitPreview(); check(markers(tip) == 0 && markers(rho) == 2, "Component switch left tipper preview");

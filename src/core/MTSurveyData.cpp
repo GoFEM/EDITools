@@ -51,6 +51,19 @@ bool MTSurveyData::is_station_present(const std::string &name) const
   return m_stations_data.count(name) != 0;
 }
 
+void MTSurveyData::set_station_markers(const std::set<std::string> &names, const StationMarker &marker,
+                                      bool include_import_source)
+{
+  for(const auto &name : names) get_station_data(name).set_marker(marker);
+  // An interpolated import creates both grids together. Keep the new stations
+  // identifiable in Open source, leaving earlier project snapshots untouched.
+  if(include_import_source && m_resampling_source) {
+    if(m_resampling_source.use_count() > 1)
+      m_resampling_source = std::make_shared<MTSurveyData>(*m_resampling_source);
+    m_resampling_source->set_station_markers(names, marker);
+  }
+}
+
 std::vector<std::string> MTSurveyData::load_from_edi(const std::vector<std::string> &file_list)
 {
   std::vector<std::string> duplicates;

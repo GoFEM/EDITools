@@ -7,6 +7,7 @@
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QLabel>
+#include <QJsonArray>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -118,6 +119,12 @@ PeriodLayoutWindow::PeriodLayoutWindow(QWidget *parent, std::function<void(std::
   sourceSummary->setToolTip(tr("Unique periods are distinct, finite, positive periods across all stations in the loaded survey, including masked samples and disabled stations. Each exact period is counted once; nearby periods are not merged. This count does not depend on the selected component. Source samples and large gaps refer to that component."));
   summary = new QLabel(this); summary->setObjectName("layoutSummary"); summary->setWordWrap(true); layout->addWidget(summary);
   history = new QLabel(this); history->setObjectName("layoutHistory"); history->setWordWrap(true); layout->addWidget(history);
+  sourceNotice = new QLabel(this);
+  sourceNotice->setObjectName("layoutSourceChanges");
+  sourceNotice->setWordWrap(true);
+  sourceNotice->setTextFormat(Qt::PlainText);
+  sourceNotice->hide();
+  layout->addWidget(sourceNotice);
 
   auto *previewButton = new QPushButton(tr("Preview"), this); previewButton->setObjectName("layoutPreview");
   report = new QPushButton(tr("Preview CSV…"), this); report->setObjectName("layoutExportReport");
@@ -225,6 +232,55 @@ void PeriodLayoutWindow::setData(const std::shared_ptr<MTSurveyData> &data)
   invalidate();
 }
 
+void PeriodLayoutWindow::useSavedGrid(const MTSurveyData &grid)
+{
+  const auto &info = grid.resampling_info();
+  if(info.periods.empty() || !survey) return;
+  QStringList periods;
+  for(double period : info.periods) periods << QString::number(period, 'g', 17);
+  savedStations = savedSelection(grid);
+  gridMode->setCurrentIndex(2);
+  custom->setMaxLength(std::max(custom->maxLength(), int(periods.join(' ').size())));
+  custom->setText(periods.join(' '));
+  custom->setCursorPosition(0);
+  gap->setValue(info.maximumRatio);
+  barriers->setChecked(info.maskedBarriers);
+  QString text = tr("Source copy · saved grid for %1 stations. Later grid edits remain in the original window.")
+                   .arg(savedStations.empty() ? survey->n_stations() : savedStations.size());
+  try {
+    const auto delta = gridChanges(grid);
+    text += tr("\nChanges on that grid when opened · %1 masks · %2 values · %3 errors · %4 station activity changes · %5 changed layouts")
+      .arg(delta.masks).arg(delta.values).arg(delta.errors).arg(delta.activity).arg(delta.layout);
+  } catch(const std::exception &error) {
+    text += tr("\nGrid comparison unavailable. %1").arg(QString::fromUtf8(error.what()));
+  }
+  sourceNotice->setText(text);
+  sourceNotice->show();
+  invalidate();
+}
+
+QJsonObject PeriodLayoutWindow::saveViewState() const
+{
+  auto state = WorkspaceView::saveViewState();
+  if(!savedStations.empty()) {
+    QJsonArray stations;
+    for(const auto &name : savedStations) stations.append(QString::fromStdString(name));
+    state["savedGridStations"] = stations;
+  }
+  return state;
+}
+
+void PeriodLayoutWindow::restoreViewState(const QJsonObject &state)
+{
+  savedStations.clear();
+  for(const auto &name : state["savedGridStations"].toArray()) savedStations.insert(name.toString().toStdString());
+  if(!savedStations.empty()) {
+    sourceNotice->setText(tr("Saved grid applies to %1 stations. Other stations retain their own grids.").arg(savedStations.size()));
+    sourceNotice->show();
+  }
+  WorkspaceView::restoreViewState(state);
+}
+
 void PeriodLayoutWindow::selectStation(const QString &name)
 {
   // Only a reference grid depends on the active station.
@@ -267,7 +323,7 @@ void PeriodLayoutWindow::preview()
   result.reset(); apply->setEnabled(false); report->setEnabled(false);
   try {
     const auto periods = targetPeriods();
-    result = resample(*survey, periods, {gap->value(), barriers->isChecked()});
+    result = resample(*survey, periods, {gap->value(), barriers->isChecked()}, savedStations);
     unsigned existing = 0, interpolated = 0, unavailable = 0;
     for(const auto &r: result->resampling_info().records) if(survey->is_active(r.station)) {
       if(r.status == Status::Existing) ++existing;

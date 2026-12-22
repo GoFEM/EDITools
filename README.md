@@ -6,7 +6,7 @@ the [SEG Electrical Data Interchange (EDI) format](https://pubs.usgs.gov/of/2003
 
 [Download for Linux or Windows](https://github.com/GoFEM/EDITools/releases) · [Getting started](docs/getting-started.md) · [User guide](docs/README.md) · [Build from source](#building)
 
-![EDITools workflow: masking, tipper and phase-tensor maps, topography, and a southwest–northeast profile with PT ellipses and rose diagrams](docs/media/editools-workflow.gif)
+![EDITools showing Rho+ fits, automatic mask review, linked masks, tipper and phase-tensor maps over terrain, and a southwest–northeast profile with rose diagrams](docs/media/editools-workflow.gif)
 
 Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data from Mountain Home, ID](https://doi.org/10.15121/1666377), USGS / Geothermal Data Repository, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The demo uses a subset of the public survey. See the [animation credits](docs/media/editools-workflow-credits.txt) for data preparation and map-source attribution.
 
@@ -14,17 +14,20 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 - [Review transfer functions](docs/getting-started.md#transfer-function-view) alongside a sortable station table and a shared map. Open named analysis tabs and adjust the active view from the [ribbon](docs/getting-started.md#command-ribbon). Press **Ctrl+K** to find a command or setting.
 - [Edit and mask data](docs/editing.md) with paired XY/XX and YX/YY edits, optional impedance and phase-tensor links, automatic previews and undo.
+- [Review mask findings](docs/editing.md#mask-diagnostics) on the original measurements and trace each proposed edit to the current period grid.
 - [Review errors by period](docs/editing.md#error-floors-and-large-errors) and preview how a minimum or an optional upper cutoff affects impedance and tipper uncertainties.
 - [Compare responses](docs/analysis.md), inspect neighbouring stations and review RMS residuals.
 - [Map phase tensors and induction arrows](docs/maps.md) over geographic layers or downloaded terrain.
+- [Give each survey its own markers](docs/maps.md#station-markers) when importing EDIs or editing selected stations. Toggle loaded terrain from **Map layers… → Topography**.
 - [Draw a profile](docs/profiles.md) to inspect pseudosections, plot strike roses or extract stations.
 - [Review period coverage and resample](docs/periods.md) on a common grid while retaining the source survey.
 - Save the project with its masks, tabs and profile lines. [Export a survey report or plot](docs/reports.md) or [prepare data for inversion](docs/coordinates-export.md).
 
 ## Portable packages
 
-**Project compatibility** — EDITools v1.2.1 opens projects from Windows x64 and
-Linux x86-64. It saves format 11, the same format as v1.1 and v1.2. Keep a copy of
+**Project compatibility** — EDITools v1.3 opens projects from Windows x64 and
+Linux x86-64. It saves format 11, shared with v1.1 through v1.2.1. Older releases
+drop station markers and the optional EDI missing-value declaration when saving. Keep a copy of
 your original `.mtd` files if you still use v1.0, which cannot open format 11.
 
 Extract the entire package before starting `EDITools` on Linux or `EDITools.exe`
@@ -71,7 +74,7 @@ See the [development guide](docs/development.md) for the repository layout, view
 lifecycle, shared map and ribbon ownership, saved-state conventions, and checks.
 
 For pinned environments, checksums and distribution instructions, see
-[Rebuilding v1.2.1](docs/development.md#rebuilding-v121) and
+[Rebuilding v1.3](docs/development.md#rebuilding-v13) and
 [Building portable packages](docs/development.md#building-portable-packages).
 
 ## Contributing

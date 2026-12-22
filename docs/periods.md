@@ -66,6 +66,14 @@ Reopen the tool to **Open source** or **Saved audit…**; **Preview CSV…**
 exports the current preview before applying. The saved audit
 describes the resampling operation, before subsequent edits or masking.
 
+Opening **Open source…** from [Auto Mask review](editing.md#auto-masking)
+opens a source copy at the same station with the **Period layout** tab
+prepared for the saved periods, gap limit and mask barriers. For a partial
+resampling the saved subset is retained. The tab reports changes on the
+working grid relative to replaying the original operation. These changes
+stay in the original window. Review and apply native edits in the source
+copy, then use **Preview** and **Create survey** to interpolate again.
+
 ---
 
 [Guide contents](README.md) · [← Survey reports](reports.md) · [Coordinates, topography and data export →](coordinates-export.md)

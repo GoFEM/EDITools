@@ -38,6 +38,12 @@ PolarityWindow::PolarityWindow(QWidget *parent, SurveyHistory &history, std::fun
 
   auto *notice = new QLabel(tr("Candidates need review: real structure and coordinate conventions can also reverse phases."), this);
   notice->setWordWrap(true); layout->addWidget(notice);
+  evidence = new QLabel(this);
+  evidence->setObjectName("polarityEvidence");
+  evidence->setWordWrap(true);
+  evidence->setTextFormat(Qt::PlainText);
+  evidence->hide();
+  layout->addWidget(evidence);
   auto *splitter = new QSplitter(this); layout->addWidget(splitter, 1);
   stations = new QTableWidget(splitter);
   stations->setObjectName("polarityStations");
@@ -116,6 +122,12 @@ void PolarityWindow::setData(std::shared_ptr<MTSurveyData> data, const QString &
 void PolarityWindow::selectStation(const QString &name) {
   if(StationSelection::focusRow(stations, name)) select();
 }
+void PolarityWindow::showEvidence(const QString &name, const QString &text) {
+  selectStation(name);
+  if(stations->currentRow() < 0) return;
+  evidence->setText(tr("Auto Mask · native measurements · %1\n%2").arg(name, text));
+  evidence->show();
+}
 void PolarityWindow::analyse() {
   const auto *item = stations->item(stations->currentRow(), 0);
   const QString previous = item ? item->text() : QString();
@@ -152,6 +164,7 @@ std::array<bool, 5> PolarityWindow::selection() const {
   return result;
 }
 void PolarityWindow::select() {
+  evidence->hide();
   for(auto *channel : channels) { const QSignalBlocker block(channel); channel->setChecked(false); }
   preview();
 }

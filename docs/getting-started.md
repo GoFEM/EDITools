@@ -49,9 +49,10 @@ for example `./EDITools "Survey A.mtd"` on Linux or `EDITools.exe "Survey A.mtd"
 on Windows. The reader accepts projects from both Windows x64 and Linux x86-64.
 Opening a project leaves the file unchanged.
 
-EDITools v1.2.1 saves projects in format 11, as v1.1 and v1.2 do. If you also use v1.0,
-keep a copy of the original `.mtd` file before saving. That release cannot
-read format 11.
+EDITools v1.3 saves projects in format 11, shared with v1.1 through v1.2.1.
+Saving in an earlier release drops station markers and the optional EDI `EMPTY` declaration used
+by [mask diagnostics](editing.md#mask-diagnostics). Keep a copy of the original
+`.mtd` file if you also use v1.0, which cannot read format 11.
 
 When you close a project or open another one, **Save** writes your changes,
 **Discard** leaves the saved file untouched and **Cancel** returns to the
@@ -72,6 +73,8 @@ selects its station. Ctrl/Shift selects multiple rows, and the station checkboxe
 enable or disable stations. Period counts include masked periods and update after
 decimation and undo/redo. Hover over a row for the full station name, coordinates
 and, in UTM mode, the zone and origin. A dash indicates missing coordinates.
+Choose [**Map → Station markers**](maps.md#station-markers) to give selected
+rows a distinct symbol and color on the map and in the table.
 
 The current row sets the station for **Rho+ validity**, **Polarity**,
 **Neighbours** and the **Reference station** grid in **Resample**. You can
@@ -90,15 +93,16 @@ the shortcut brings up the search field.
 | **Project** | Open or save a project, import EDI stations or responses, manage tabs and show the station panel. |
 | **Edit** | Mask data, link Z and PT, resample, decimate, set error floors or undo an edit. |
 | **Analysis** | Open a period map or profile, compare neighbours, check polarity or Rho+ validity, and review fit statistics. |
-| **Map** | Choose layers, topography, station labels and coordinates for the survey map. |
+| **Map** | Choose layers, topography, station markers, labels and coordinates for the survey map. |
 | **Export** | Save the current view, a survey report or inversion files. |
 
 Open, Save, Undo and Redo remain in the upper left. In TF view, use
 **TF appearance** for ranges, colours, markers and display options, **Auto mask**
 for previews and application, and **Mask settings** for [sensitivity presets
 and thresholds](editing.md#sensitivity-and-review). **Balanced** is the default.
-Other tabs
-provide their own pages, such as **Profile tools**, **Profile appearance** and
+Use **Mask diagnostics** to [review original measurements, curve shapes and
+tipper precision](editing.md#mask-diagnostics). Other tabs provide their own
+pages, such as **Profile tools**, **Profile appearance** and
 **Strike tools**. Component visibility controls remain beside the plots.
 
 Controls appear when their settings apply. For example, rotation reveals strike
@@ -138,6 +142,10 @@ The impedance reader accepts `NFREQ` attributes on frequency headers and
 Fortran-style `D` exponents. Missing tipper channels stay unavailable.
 Measured zeros are preserved. [Error floors](editing.md#error-floors-and-large-errors)
 retain larger measured uncertainties by default. A truncated data block prevents import.
+
+When adding another survey, use [**Markers for new stations**](maps.md#station-markers)
+in the import preview to pick a symbol, color and optional legend label.
+Leave **Default** selected to keep the usual black dots on the station map.
 
 After selecting EDI files, the import preview shows station/sample counts, the
 period range, the distinct-period count before and after merging, and a table

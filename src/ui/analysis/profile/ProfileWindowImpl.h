@@ -38,6 +38,7 @@ struct ProfileWindow::Impl {
     Corridor *corridor;
     MapBackground *background;
     QCPCurve *line;
+    QList<QCPGraph *> markerGraphs;
   };
   class SharedProfileOverlay;
   CorridorMap *map = nullptr;

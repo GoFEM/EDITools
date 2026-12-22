@@ -12,6 +12,7 @@ bool reviewAutoMasks(QWidget *parent, MTSurveyData &survey, const std::set<std::
 #include <memory>
 #include <functional>
 class AutoMaskReview : public WorkspaceView {
+  Q_OBJECT
 public:
   AutoMaskReview(QWidget *parent, std::shared_ptr<MTSurveyData> survey, std::set<std::string> selected,
                  bool link, const AutoMask::Options &options, bool paired, std::function<void()> changed,
@@ -19,10 +20,14 @@ public:
   ~AutoMaskReview() override;
   void setData(std::shared_ptr<MTSurveyData> survey);
   void selectStation(const QString &name) override;
+  void analyzeCurrent();
   AutoMask::Options options() const;
   bool paired() const;
   QJsonObject saveViewState() const override;
   void restoreViewState(const QJsonObject &state) override;
+signals:
+  void inspectPolarity(const QString &name, const QString &evidence);
+  void openSource(std::shared_ptr<MTSurveyData> source);
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
   struct Impl;

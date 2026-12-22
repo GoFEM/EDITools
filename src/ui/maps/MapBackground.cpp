@@ -94,6 +94,14 @@ void MapBackground::setCoordinates(const SurveyCoordinates &value, double units)
   ready.fill(false); for(auto &paths: projected) paths.clear();
 }
 void MapBackground::setTopography(const Topography::State &state) { terrain->setData(state); }
+void MapBackground::addTopographyToggle(QToolButton *button, QAction *toggle) {
+  // The loaded DEM belongs to the project. Its visibility is shared across
+  // views, independent of each map's geographic layer mask.
+  auto *menu = button->menu();
+  auto *online = menu->findChild<QAction *>("mapLayer16");
+  menu->insertAction(online, toggle);
+  menu->insertSeparator(online);
+}
 void MapBackground::setLayers(int layers) {
   const int previous = enabled; enabled = layers ? layers & (availableLayers() | OpenStreetMap) : 0;
   if((previous & OpenStreetMap) != (enabled & OpenStreetMap)) osm->setEnabled(enabled & OpenStreetMap);

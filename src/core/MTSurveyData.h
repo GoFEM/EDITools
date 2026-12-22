@@ -38,6 +38,7 @@
 
 class MTSurveyData
 {
+  friend struct ProjectStationFields;
 public:
   MTSurveyData() = default;
   explicit MTSurveyData(const std::string &survey_name);
@@ -60,6 +61,8 @@ public:
 
   MTStationData &get_station_data(const std::string &name);
   const MTStationData &get_station_data(const std::string &name) const;
+  void set_station_markers(const std::set<std::string> &names, const StationMarker &marker,
+                           bool include_import_source = false);
   const std::vector<MTResponseData::Scalar> &response_observations() const { return m_response_observations; }
 
   std::vector<std::array<double, 3>> get_stations_locations() const;

@@ -21,6 +21,8 @@ public:
              QProgressDialog *dialog = nullptr);
 
 private:
+  std::weak_ptr<const MTSurveyData> indexedSnapshot;
+  std::shared_ptr<const AutoMask::SourceIndex> sourceIndex;
   QFutureWatcher<Outcome> *watcher = nullptr;
   QPointer<QProgressDialog> progress;
 };

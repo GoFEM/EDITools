@@ -36,6 +36,10 @@ cells. Large areas need coarser spacing.
   vertical datum conversion. Missing coverage remains missing. Overlapping files
   use the first valid raster value in the selected input order.
 
+Once a grid is loaded, use **Map layers… → Topography** below the survey map
+to hide or show it without reopening the dialog. This switch and **Show**
+control the same project setting. Undo and redo also restore visibility.
+
 **Show**, **Colours**, **Hillshade** and **Contours** control the background on the
 station, period and fit-statistics maps. Choose a palette, elevation range,
 opacity and contour interval. **Auto** restores the loaded grid's elevation

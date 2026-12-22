@@ -2,6 +2,7 @@
 #include "ui/workspace/StationSelection.h"
 #include "core/MTSurveyData.h"
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/StationMarkers.h"
 #include "qcustomplot.h"
 #include "core/SurveyGeometry.h"
 #include <QCheckBox>
@@ -24,7 +25,7 @@ using SurveyGeometry::distance;
 } // namespace
 class StationComparisonWindow::Overlay : public QCPLayerable {
 public:
-  struct Station { QString name; QPointF position; QColor color; bool checked; };
+  struct Station { QString name; QPointF position; QColor color; bool checked; int markerSize; };
   std::vector<Station> stations;
   explicit Overlay(QCustomPlot *map) : QCPLayerable(map) { setObjectName("comparisonMapOverlay"); setLayer("overlay"); setVisible(false); }
   QPointF pixel(const Station &station) const { return {mParentPlot->xAxis->coordToPixel(station.position.x()), mParentPlot->yAxis->coordToPixel(station.position.y())}; }
@@ -34,10 +35,12 @@ protected:
   void draw(QCPPainter *p) override {
     for(const auto &station: stations) {
       const auto point = pixel(station);
-      p->setPen(QPen(station.color)); p->setBrush(station.color);
-      const double radius = station.checked ? 4.5 : 2.5;
+      if(station.markerSize && !station.checked) continue;
+      p->setPen(QPen(station.color, station.markerSize ? 2. : 1.));
+      p->setBrush(station.markerSize ? QBrush(Qt::NoBrush) : QBrush(station.color));
+      const double radius = station.markerSize ? .71 * station.markerSize + 2. : station.checked ? 4.5 : 2.5;
       p->drawEllipse(point, radius, radius);
-      if(station.checked) p->drawText(point + QPointF(7., -5.), station.name);
+      if(station.checked) p->drawText(point + QPointF(radius + 2.5, -5.), station.name);
     }
   }
 };
@@ -205,8 +208,11 @@ void StationComparisonWindow::updateSharedMap() {
   if(survey) for(int i = 0; i < stations->count(); ++i) {
     const auto *item = stations->item(i); const auto name = item->data(Qt::UserRole).toString();
     const auto p = sitePositions.constFind(name);
-    if (p != sitePositions.cend())
-      overlay->stations.push_back({name, p.value(), item->foreground().color(), item->checkState() == Qt::Checked});
+    if (p != sitePositions.cend() && survey->is_station_present(name.toStdString())) {
+      const auto &marker = survey->get_station_data(name.toStdString()).marker();
+      overlay->stations.push_back({name, p.value(), item->foreground().color(),
+                                   item->checkState() == Qt::Checked, marker.custom() ? marker.size : 0});
+    }
   }
   overlay->setVisible(true); sharedMap->replot(QCustomPlot::rpQueuedReplot);
 }
@@ -367,7 +373,12 @@ void StationComparisonWindow::draw() {
       g->setName(label);
       g->setData(QVector<double>{p.x()}, QVector<double>{p.y()});
       g->setLineStyle(QCPGraph::lsNone);
-      g->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssDisc, on ? color : QColor(Qt::gray), on ? 8 : 5));
+      auto style = QCPScatterStyle(QCPScatterStyle::ssDisc, on ? color : QColor(Qt::gray), on ? 8 : 5);
+      if(station.marker().custom()) {
+        style = StationMarkers::scatter(station.marker());
+        if(on) style.setPen(QPen(color, 2.));
+      }
+      g->setScatterStyle(style);
     }
     if (!on)
       continue;

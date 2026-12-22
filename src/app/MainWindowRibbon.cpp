@@ -67,6 +67,8 @@ void MainWindow::setupRibbon()
       {tr("Survey map"), {command("actionMap_layers", tr("Map layers"), "layer"),
                           command("actionTopography", tr("Topography"), "mountain-location-top", true),
                           command("actionShow_station_names", tr("Station names"), "text-field")}},
+      {tr("Markers"), {command("actionStation_markers", tr("Station markers"), "markers"),
+                       command("actionSelect_same_marker", tr("Select same marker"), "select-all-on")}},
       {tr("Coordinates"), {command("actionGeographic_coordinates", tr("Latitude / longitude"), "globe", true),
                            command("actionConvert_UTM", tr("UTM / origin"), "my-location", true)}},
       {tr("Open analysis"), {periodMap, profile}}

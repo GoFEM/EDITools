@@ -1,4 +1,5 @@
 #include "ui/dialogs/EDIImportDialog.h"
+#include "ui/dialogs/StationMarkerEditor.h"
 #include "core/EDIPeriodMerge.h"
 #include "core/PeriodResampling.h"
 #include "ui/ToolTips.h"
@@ -19,6 +20,9 @@ bool reviewEDIImport(QWidget *parent, MTSurveyData &candidate,
   QDialog dialog(parent); dialog.setObjectName("ediImportDialog"); dialog.setWindowTitle(QObject::tr("Import EDIs"));
   auto *layout = new QVBoxLayout(&dialog);
   auto *summary = new QLabel(&dialog); summary->setObjectName("ediImportSummary"); summary->setWordWrap(true); layout->addWidget(summary);
+  auto *markers = new StationMarkerEditor(&dialog, candidate, QObject::tr("Markers for new stations"));
+  markers->setEnabled(!incoming.empty());
+  layout->addWidget(markers);
   auto *controls = new QHBoxLayout;
   auto *mode = new QComboBox(&dialog); mode->setObjectName("ediPeriodMode");
   mode->addItems({QObject::tr("Keep original"), QObject::tr("Merge close periods"), QObject::tr("Interpolate to existing")});
@@ -39,7 +43,8 @@ bool reviewEDIImport(QWidget *parent, MTSurveyData &candidate,
   table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setStretchLastSection(true); layout->addWidget(table);
   if(!duplicates.empty()) {
     QStringList names; for(const auto &name: duplicates) names.push_back(QString::fromStdString(name));
-    auto *skipped = new QLabel(QObject::tr("%1 duplicate stations skipped").arg(duplicates.size()), &dialog);
+    auto *skipped = new QLabel(duplicates.size() == 1 ? QObject::tr("1 duplicate station skipped") :
+                               QObject::tr("%1 duplicate stations skipped").arg(duplicates.size()), &dialog);
     ToolTips::set(skipped, names.join('\n')); layout->addWidget(skipped);
   }
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -119,12 +124,14 @@ bool reviewEDIImport(QWidget *parent, MTSurveyData &candidate,
   QObject::connect(tolerance, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, refresh);
   QObject::connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, refresh);
   QObject::connect(gap, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, refresh);
-  QObject::connect(barriers, &QCheckBox::toggled, &dialog, refresh); refresh(); dialog.resize(850, 460);
+  QObject::connect(barriers, &QCheckBox::toggled, &dialog, refresh); refresh(); dialog.resize(850, 560);
   if(dialog.exec() != QDialog::Accepted) return false;
   if(mode->currentIndex() == 1) EDIPeriodMerge::apply(candidate, plan);
+  const auto marker = markers->marker();
   if(mode->currentIndex() == 2) {
     if(!interpolated || !buttons->button(QDialogButtonBox::Ok)->isEnabled()) return false;
+    if(marker && marker->custom()) interpolated->set_station_markers(incoming, *marker, true);
     candidate.restore(*interpolated);
-  }
+  } else if(marker && marker->custom()) candidate.set_station_markers(incoming, *marker);
   return true;
 }

@@ -1,4 +1,5 @@
 #include "app/StationNavigator.h"
+#include "ui/maps/StationMarkers.h"
 #include "ui/workspace/StationListDelegate.h"
 #include <QHeaderView>
 #include <QStyle>
@@ -66,6 +67,19 @@ void StationNavigator::select(const QString &name)
   if(!matches.isEmpty()) selectRow(matches.front());
 }
 
+void StationNavigator::selectMatchingMarker(const MTSurveyData &survey)
+{
+  if(!table->currentItem()) return;
+  const auto &marker = survey.get_station_data(current().toStdString()).marker();
+  QItemSelection selection;
+  for(int row = 0; row < table->topLevelItemCount(); ++row) {
+    const auto *item = table->topLevelItem(row);
+    if(survey.get_station_data(item->text(0).toStdString()).marker() == marker)
+      selection.select(table->model()->index(row, 0), table->model()->index(row, table->columnCount() - 1));
+  }
+  table->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+}
+
 void StationNavigator::step(int direction)
 {
   selectRow(table->topLevelItem(table->currentIndex().row() + direction));
@@ -123,25 +137,44 @@ void StationNavigator::updateCoordinates(const MTSurveyData &survey, const Surve
       item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
     }
   }
-  updatePeriods(survey);
+  updateDetails(survey);
   table->setSortingEnabled(sorting);
 }
 
-void StationNavigator::updatePeriods(const MTSurveyData &survey)
+void StationNavigator::updateDetails(const MTSurveyData &survey)
 {
   const QSignalBlocker blocker(table);
   const bool sorting = table->isSortingEnabled();
   table->setSortingEnabled(false);
+  std::map<StationMarker, QIcon> icons;
+  for(const auto &name : survey.get_stations_names()) {
+    const auto &marker = survey.get_station_data(name).marker();
+    if(marker.custom() && !icons.count(marker)) icons.emplace(marker, StationMarkers::icon(marker));
+  }
+  if(!icons.empty()) icons.emplace(StationMarker{}, StationMarkers::icon({}));
+  const int padding = table->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 18 +
+                      (icons.empty() ? 0 : table->style()->pixelMetric(QStyle::PM_SmallIconSize) + 4);
+  preferredNameWidth = minimumNameWidth;
   for(int i = 0; i < table->topLevelItemCount(); ++i) {
     auto *item = table->topLevelItem(i);
-    const auto count = survey.get_station_data(item->text(0).toStdString()).frequencies().size();
+    const auto &station = survey.get_station_data(item->text(0).toStdString());
+    const auto count = station.frequencies().size();
+    const auto &marker = station.marker();
+    item->setIcon(0, icons.empty() ? QIcon() : icons.at(marker));
+    preferredNameWidth = qMax(preferredNameWidth, table->fontMetrics().horizontalAdvance(item->text(0)) + padding);
     item->setData(0, StationListDelegate::PeriodCount, qulonglong(count));
     item->setData(1, Qt::DisplayRole, qulonglong(count));
     item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-    const auto details = tr("%1\n%2 periods\n%3\n%4").arg(item->text(0)).arg(count)
+    auto details = tr("%1\n%2 periods\n%3\n%4").arg(item->text(0)).arg(count)
       .arg(item->data(0, StationListDelegate::Coordinates).toString(), item->data(0, StationListDelegate::CoordinateReference).toString());
+    if(marker.custom()) {
+      if(!marker.label.empty()) details += "\n" + QString::fromStdString(marker.label);
+      details += tr("\n%1 · %2 · %3 px").arg(StationMarkers::shapeName(marker.shape),
+               QColor::fromRgb(marker.rgb).name().toUpper()).arg(marker.size);
+    }
     for(int column = 0; column < 4; ++column) item->setToolTip(column, details);
     item->setData(0, Qt::AccessibleTextRole, details);
   }
+  fitStationNames();
   table->setSortingEnabled(sorting);
 }

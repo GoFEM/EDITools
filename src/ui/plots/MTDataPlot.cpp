@@ -18,6 +18,7 @@
  */
 
 #include "ui/plots/MTDataPlot.h"
+#include "ui/masking/AutoMaskDisplay.h"
 #include <QCheckBox>
 #include <QSignalBlocker>
 #include <QStyleOptionButton>
@@ -365,7 +366,17 @@ void MTDataPlot::showPointToolTip(QMouseEvent *event)
   double x = rect->axis(QCPAxis::atBottom)->pixelToCoord(event->pos().x());
   double y = rect->axis(QCPAxis::atLeft)->pixelToCoord(event->pos().y());
 
-  m_plot->setToolTip(QString("X: %1\nY: %2").arg(x).arg(y));
+  QStringList tips;
+  for(const auto &hint : m_reviewHints) {
+    if(rect != hint.axis) continue;
+    if(std::isfinite(hint.value)) {
+      if(std::abs(rect->axis(QCPAxis::atBottom)->coordToPixel(hint.first)-event->pos().x()) <= 7 &&
+         std::abs(rect->axis(QCPAxis::atLeft)->coordToPixel(hint.value)-event->pos().y()) <= 7)
+        tips.prepend(hint.text);
+    } else if(x >= hint.first/1.055 && x <= hint.last*1.055) tips.append(hint.text);
+  }
+  tips.removeDuplicates();
+  m_plot->setToolTip(tips.empty() ? QString("X: %1\nY: %2").arg(x).arg(y) : tips.join("\n\n"));
 }
 
 std::vector<RealDataType> MTDataPlot::get_graph_data_types(const QCPGraph *graph) const
@@ -590,23 +601,47 @@ void MTDataPlot::clear_observed_data()
   m_plot->replot();
 }
 
-void MTDataPlot::set_mask_preview(const std::vector<std::pair<RealDataType, double>> &edits)
+void MTDataPlot::set_mask_preview(const std::vector<std::pair<RealDataType, double>> &edits, const AutoMask::Result *review)
 {
   for(auto *item : m_maskPreview) m_plot->removeItem(item);
   m_maskPreview.clear();
+  m_reviewHints.clear();
+  m_plot->setToolTip({});
+  const auto overlays = review ? AutoMaskDisplay::overlays(*review) : std::vector<AutoMaskDisplay::Overlay>{};
+  std::set<std::pair<QCPAxisRect *, unsigned>> shown;
   // The first four graphs hold observed components, including arrow anchors.
   // Read their displayed values so phase wrapping and tipper arrow mode match.
   for(int i = 0; i < std::min(4, m_plot->graphCount()); ++i) {
     auto *graph = m_plot->graph(i); if(!graph->visible()) continue;
     const auto types = get_graph_data_types(graph);
     std::set<double> periods;
-    for(const auto &edit : edits) for(auto type : types) {
-      const bool z = (edit.first >= RealZxx && edit.first <= ImagZyy) &&
+    const auto displays = [&](RealDataType component) {
+      return std::any_of(types.begin(), types.end(), [&](RealDataType type) {
+      const bool z = (component >= RealZxx && component <= ImagZyy) &&
                      ((type >= RhoZxx && type <= PhsZyy) || (type >= RealZxx && type <= ImagZyy));
-      const bool t = (edit.first == RealTzx || edit.first == RealTzy) &&
+      const bool t = (component == RealTzx || component == RealTzy) &&
                      (type == RealTzx || type == RealTzy || type == ImagTzx || type == ImagTzy);
-      if(edit.first == type || ((z || t) && type_to_column_table.at(edit.first) == type_to_column_table.at(type))) periods.insert(1./edit.second);
+      return component == type || ((z || t) && type_to_column_table.at(component) == type_to_column_table.at(type));
+      });
+    };
+    auto *axis = graph->keyAxis()->axisRect();
+    for(unsigned n = 0; n < overlays.size(); ++n) {
+      const auto &band = overlays[n];
+      if(!displays(band.component) || !shown.emplace(axis, n).second) continue;
+      m_maskPreview.push_back(AutoMaskDisplay::shade(m_plot, axis, band.first, band.last, band.stripe));
+      m_reviewHints.push_back({axis, band.first, band.last, NAN, band.help});
     }
+    if(review) for(const auto &p : review->points) {
+      if(!displays(p.component)) continue;
+      const double period = 1./p.frequency;
+      auto hit = graph->data()->findBegin(period, false);
+      if(hit == graph->data()->constEnd() || std::abs(hit->key-period) > 1.e-12*period || !std::isfinite(hit->value)) continue;
+      QString text = tr("%1 · %2 Hz · %3 s").arg(AutoMask::componentName(p.component)).arg(p.frequency, 0, 'g', 8).arg(period, 0, 'g', 8);
+      if(!p.reason.empty()) text += "\n" + QString::fromStdString(p.reason);
+      if(!p.sources.empty()) text += "\n" + AutoMaskDisplay::sourceText(p);
+      m_reviewHints.push_back({axis, period, period, hit->value, text});
+    }
+    for(const auto &edit : edits) if(displays(edit.first)) periods.insert(1./edit.second);
     for(double period : periods) {
       auto point = graph->data()->findBegin(period, false);
       if(point == graph->data()->constEnd() || std::abs(point->key-period) > 1e-12*period || !std::isfinite(point->value)) continue;

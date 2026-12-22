@@ -13,6 +13,7 @@ endfunction()
 editools_add_test(runtime_test runtime Qt6::Widgets 30)
 target_link_libraries(runtime_test PRIVATE Qt6::Network)
 editools_add_test(auto_mask_test auto_mask editools_ui 60)
+editools_add_test(auto_mask_native_test auto_mask_native editools_ui 60 ui_test_main.cpp)
 editools_add_test(auto_mask_benchmark auto_mask_benchmark editools_data 60)
 target_compile_definitions(auto_mask_benchmark PRIVATE NATIVE_MT_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
 editools_add_test(polarity_test polarity editools_ui 30)
@@ -40,8 +41,8 @@ editools_add_test(project_file_test project_file editools_ui 30 ui_test_main.cpp
 add_library(workflow_fixtures STATIC workflows/UiFixtures.cpp workflows/ReportFixtures.cpp)
 target_link_libraries(workflow_fixtures PUBLIC editools_ui)
 editools_add_test(workflows/response_plot_test response_plots workflow_fixtures 60 ui_test_main.cpp)
-foreach(workflow IN ITEMS edi_project_workflow error_floor fit_statistics linked_masks period_maps
-                          station_navigation survey_report tf_view workspace_tabs)
+foreach(workflow IN ITEMS edi_project_workflow error_floor fit_statistics linked_masks map_topography period_maps
+                          station_navigation station_markers survey_report tf_view workspace_tabs)
   editools_add_test(workflows/${workflow}_test ${workflow} workflow_fixtures 60 ui_test_main.cpp)
 endforeach()
 

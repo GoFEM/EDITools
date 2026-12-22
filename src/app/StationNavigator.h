@@ -11,9 +11,10 @@ public:
   QString current() const;
   std::set<std::string> selected() const;
   void select(const QString &name);
+  void selectMatchingMarker(const MTSurveyData &survey);
   void step(int direction);
   void rebuild(const MTSurveyData &survey, bool preserveSelection);
-  void updatePeriods(const MTSurveyData &survey);
+  void updateDetails(const MTSurveyData &survey);
   void updateCoordinates(const MTSurveyData &survey, const SurveyCoordinates &view,
                          const std::vector<std::array<double, 3>> &locations);
 private:

@@ -1,4 +1,5 @@
 #include "app/ProjectFile.h"
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <boost/archive/binary_iarchive.hpp>
@@ -9,6 +10,66 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
+// Keep format 11's binary station fields unchanged. Each optional workspace
+// field follows the survey and its embedded resampling sources, by station
+// name within each layer. Older readers ignore these fields.
+struct ProjectStationFields {
+  static QJsonValue emptyErrors(const MTStationData &station) {
+    const auto &errors = station.edi_empty_error;
+    if(errors[0] > 0. && errors[1] > 0.) return QJsonArray{errors[0], errors[1]};
+    return {};
+  }
+  static void setEmptyErrors(MTStationData &station, const QJsonValue &value) {
+    const auto errors = value.toArray();
+    if(errors.size() == 2 && errors[0].toDouble() > 0. && errors[1].toDouble() > 0.)
+      station.edi_empty_error = {{errors[0].toDouble(), errors[1].toDouble()}};
+  }
+  static QJsonValue marker(const MTStationData &station) {
+    const auto &style = station.marker();
+    if(!style.custom()) return {};
+    return QJsonObject{{"shape", int(style.shape)}, {"rgb", int(style.rgb)},
+                       {"size", style.size}, {"label", QString::fromStdString(style.label)}};
+  }
+  static void setMarker(MTStationData &station, const QJsonValue &value) {
+    const auto style = value.toObject();
+    const int shape = style["shape"].toInt(), rgb = style["rgb"].toInt(-1), size = style["size"].toInt();
+    const auto label = style["label"].toString().simplified();
+    if(shape < int(StationMarker::Shape::Circle) || shape > int(StationMarker::Shape::Star) ||
+       rgb < 0 || rgb > 0xffffff || size < StationMarker::minSize || size > StationMarker::maxSize ||
+       label.size() > StationMarker::maxLabelLength) return;
+    station.set_marker({StationMarker::Shape(shape), std::uint32_t(rgb), size, label.toStdString()});
+  }
+
+  using Encode = QJsonValue (*)(const MTStationData &);
+  using Decode = void (*)(MTStationData &, const QJsonValue &);
+  static QJsonArray write(const MTSurveyData &survey, Encode encode) {
+    QJsonArray layers;
+    std::set<const MTSurveyData *> seen;
+    for(auto *s = &survey; s && seen.insert(s).second; s = s->resampling_source()) {
+      QJsonObject sites;
+      for(const auto &[name, station] : s->m_stations_data) {
+        const auto value = encode(station);
+        if(!value.isNull()) sites[QString::fromStdString(name)] = value;
+      }
+      layers.append(sites);
+    }
+    while(!layers.empty() && layers.last().toObject().empty()) layers.removeLast();
+    return layers;
+  }
+  static void read(MTSurveyData &survey, const QJsonArray &layers, Decode decode) {
+    auto *s = &survey;
+    for(const auto &layer : layers) {
+      if(!s) break;
+      const auto sites = layer.toObject();
+      for(auto it = sites.begin(); it != sites.end(); ++it) {
+        auto found = s->m_stations_data.find(it.key().toStdString());
+        if(found != s->m_stations_data.end()) decode(found->second, it.value());
+      }
+      s = s->m_resampling_source.get();
+    }
+  }
+};
 
 namespace ProjectFile {
 namespace {
@@ -122,6 +183,15 @@ Contents load(const QString &path) {
     }
   }
   if(!result.survey) throw std::runtime_error("The project contains no survey.");
+  const auto readField = [&](const char *key, ProjectStationFields::Decode decode) {
+    const auto field = result.workspace.take(key).toObject();
+    ProjectStationFields::read(*result.survey, field["survey"].toArray(), decode);
+    const auto responses = field["responses"].toObject();
+    for(auto &entry : result.responses)
+      ProjectStationFields::read(entry.second, responses.value(QString::fromStdString(entry.first)).toArray(), decode);
+  };
+  readField("ediEmptyErrors", ProjectStationFields::setEmptyErrors);
+  readField("stationMarkers", ProjectStationFields::setMarker);
   return result;
 }
 
@@ -131,7 +201,22 @@ void save(const QString &path, const std::shared_ptr<MTSurveyData> &survey,
   {
     boost::archive::binary_oarchive archive(buffer);
     archive << magic << currentVersion << survey << responses << PlotArchive{plots, currentVersion};
-    archive << QJsonDocument(workspace).toJson(QJsonDocument::Compact).toStdString();
+    auto state = workspace;
+    const auto writeField = [&](const char *key, ProjectStationFields::Encode encode) {
+      QJsonObject field, refs;
+      const auto layers = survey ? ProjectStationFields::write(*survey, encode) : QJsonArray{};
+      if(!layers.empty()) field["survey"] = layers;
+      for(const auto &entry : responses) {
+        const auto response = ProjectStationFields::write(entry.second, encode);
+        if(!response.empty()) refs[QString::fromStdString(entry.first)] = response;
+      }
+      if(!refs.empty()) field["responses"] = refs;
+      if(field.empty()) state.remove(key);
+      else state[key] = field;
+    };
+    writeField("ediEmptyErrors", ProjectStationFields::emptyErrors);
+    writeField("stationMarkers", ProjectStationFields::marker);
+    archive << QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
   }
   const auto bytes = buffer.str();
   QSaveFile file(path);

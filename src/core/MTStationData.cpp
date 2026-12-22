@@ -225,6 +225,7 @@ std::vector<std::vector<bool> > MTStationData::phase_tensor_mask(bool includeIna
 
 void MTStationData::set_size(const unsigned n_frequencies, bool missing_values)
 {
+  edi_empty_error = {};
   freqs.assign(n_frequencies, 0.);
 
   const double initial = missing_values ? std::numeric_limits<double>::quiet_NaN() : 0.;
@@ -415,6 +416,33 @@ void MTStationData::visit_errors(Station &s, unsigned f, Visit visit)
       scalar(c, false, reference, s.Z[c][f].imag(), s.Z_imag_err[c][f], s.Z_imag_err_floor[c][f]);
     }
   }
+}
+
+bool MTStationData::measurement_error(RealDataType type, unsigned f, ErrorFloor::Sample &sample) const
+{
+  if(f >= freqs.size()) return false;
+  bool tipper = false, imag = false;
+  switch(type) {
+    case RealZxx: case RealZxy: case RealZyx: case RealZyy: break;
+    case ImagZxx: case ImagZxy: case ImagZyx: case ImagZyy: imag = true; break;
+    case RealTzx: case RealTzy: tipper = true; break;
+    case ImagTzx: case ImagTzy: tipper = true; imag = true; break;
+    default: return false;
+  }
+  const auto c = type_to_column_table.at(type);
+  const auto value = (tipper ? T : Z)[c][f];
+  if(!std::isfinite(imag ? value.imag() : value.real())) return false;
+  const auto &reported = tipper ? (imag ? T_imag_err : T_err) : (imag ? Z_imag_err : Z_err);
+  const auto &current = tipper ? (imag ? T_imag_err_floor : T_err_floor) : (imag ? Z_imag_err_floor : Z_err_floor);
+  sample = {1. / freqs[f], reported[c][f], current[c][f], tipper ? 1. : std::abs(Z[c/2+1][f]), tipper};
+  return true;
+}
+
+bool MTStationData::matches_edi_empty(const ErrorFloor::Sample &sample) const
+{
+  const double marker = edi_empty_error[sample.tipper ? 1 : 0];
+  return marker > 0. && std::isfinite(sample.reported) &&
+         std::abs(sample.reported - marker) <= 1.e-10 * marker;
 }
 
 std::vector<ErrorFloor::Sample> MTStationData::error_samples() const

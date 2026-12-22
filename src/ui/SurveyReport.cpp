@@ -1,4 +1,5 @@
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/StationMarkers.h"
 #include "ui/FileLabels.h"
 #include "ui/SurveyReport.h"
 #include "ui/analysis/PeriodMapWindow.h"
@@ -79,7 +80,9 @@ class LocationMap {
 public:
   QCustomPlot plot;
   std::map<std::string, QPointF> positions;
+  std::map<std::string, QString> markerNames;
   QString description;
+  int largestMarker = 0;
   QCPRange x{-1., 1.}, y{-1., 1.};
   LocationMap(const MTSurveyData &survey, int layers, bool terrain) {
     auto *background = new MapBackground(&plot); background->setLayers(layers);
@@ -114,14 +117,39 @@ public:
         }
       }
     } catch(const std::exception &) { description = tr("Map projection unavailable"); }
+    StationMarkers::Groups marked, disabled;
+    for(const auto &[name, point] : positions) {
+      const auto &marker = survey.get_station_data(name).marker();
+      if(!marker.custom()) continue;
+      markerNames.emplace(name, StationMarkers::name(marker));
+      (survey.is_active(name) ? marked : disabled)[marker].append(point);
+      largestMarker = std::max(largestMarker, marker.size);
+    }
     for(int group = 0; group < 3; ++group) {
       auto *g = plot.addGraph(); g->setLineStyle(QCPGraph::lsNone);
       const QColor color(group == 2 ? "#dc2626" : (group == 0 ? "#64748b" : "#cbd5e1"));
       g->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssDisc, color, group == 2 ? 9 : 5));
       g->setName(group == 2 ? tr("This station") : (group == 0 ? tr("Enabled") : tr("Disabled")));
       QVector<double> px, py;
-      if(group < 2) for(const auto &p: positions) if(survey.is_active(p.first) == (group == 0)) { px.push_back(p.second.x()); py.push_back(p.second.y()); }
+      if(group < 2) for(const auto &p: positions)
+        if(survey.is_active(p.first) == (group == 0) && !survey.get_station_data(p.first).marker().custom()) {
+          px.push_back(p.second.x()); py.push_back(p.second.y());
+        }
       g->setData(px, py);
+    }
+    if(largestMarker) {
+      plot.graph(2)->setLayer("axes");
+      plot.graph(2)->setScatterStyle(StationMarkers::selection(largestMarker, QColor("#dc2626")));
+      const int icon = int(std::ceil(plot.graph(2)->scatterStyle().size())) + 4;
+      plot.legend->setIconSize(plot.legend->iconSize().expandedTo(QSize(icon, icon)));
+      StationMarkers::draw(&plot, marked, false);
+      for(auto *graph : StationMarkers::draw(&plot, disabled, false)) {
+        auto symbol = graph->scatterStyle();
+        symbol.setPen(QPen(symbol.brush().color(), 1.4));
+        symbol.setBrush(Qt::NoBrush);
+        graph->setScatterStyle(symbol);
+        graph->setName(tr("%1 (disabled)").arg(graph->name()));
+      }
     }
     if(!positions.empty()) {
       x = QCPRange(positions.begin()->second.x(), positions.begin()->second.x());
@@ -140,15 +168,43 @@ public:
   void render(QCPPainter &p, const QRect &rect, const std::string &station = {}, bool showNames = false) {
     plot.clearItems(); plot.graph(2)->data()->clear();
     const auto found = positions.find(station);
-    plot.legend->setVisible(true);
-    plot.legend->item(2)->setVisible(found != positions.end());
+    if(largestMarker) {
+      // The overview has room for a group key. A station page has a narrow
+      // locator map, so show the selected station's own marker label there.
+      plot.legend->clearItems();
+      if(station.empty()) {
+        plot.legend->setWrap(2);
+        int omitted = 0;
+        for(int i = 0; i < plot.graphCount(); ++i) {
+          if(i == 2 || !plot.graph(i)->dataCount()) continue;
+          if(plot.legend->itemCount() < 12) plot.graph(i)->addToLegend();
+          else ++omitted;
+        }
+        if(omitted) {
+          auto *more = plot.addGraph();
+          more->setLineStyle(QCPGraph::lsNone);
+          more->setName(tr("+%1 more").arg(omitted));
+        }
+      } else if(found != positions.end()) {
+        plot.legend->setWrap(1);
+        auto label = tr("This station");
+        const auto marker = markerNames.find(station);
+        if(marker != markerNames.end()) label += " · " + marker->second;
+        plot.graph(2)->setName(QFontMetrics(plot.legend->font()).elidedText(label, Qt::ElideRight, rect.width() - 70));
+        plot.graph(2)->addToLegend();
+      }
+      plot.legend->setVisible(plot.legend->itemCount() > 0);
+    } else {
+      plot.legend->setVisible(true);
+      plot.legend->item(2)->setVisible(found != positions.end());
+    }
     if(found != positions.end()) plot.graph(2)->addData(found->second.x(), found->second.y());
     if(showNames) for(const auto &entry: positions) {
       auto *label = new QCPItemText(&plot);
       label->position->setType(QCPItemPosition::ptPlotCoords);
       label->position->setCoords(entry.second);
       label->setPositionAlignment(Qt::AlignLeft | Qt::AlignBottom);
-      label->setPadding(QMargins(5, 2, 2, 3));
+      label->setPadding(QMargins(std::max(5, largestMarker / 2 + 2), 2, 2, 3));
       label->setText(QString::fromStdString(entry.first));
       label->setFont(font(12)); label->setColor(QColor("#334155"));
       label->setBrush(QColor(255, 255, 255, 210));

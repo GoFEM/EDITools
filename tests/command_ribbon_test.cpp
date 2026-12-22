@@ -285,7 +285,8 @@ void integration()
   classic->setChecked(false);
   collapsed->setChecked(false);
   auto *tabs = control<QTabBar>(*ribbon, "ribbonTabs");
-  check(tabs->count() == 8, "Permanent and TF context tabs");
+  check(tabs->count() == 9 && tabs->tabText(8).remove('&') == "Mask diagnostics",
+        "Permanent and TF context tabs including native mask diagnostics");
   classic->setChecked(true); collapsed->setChecked(true);
   control<QAction>(window, "actionPlot_axis_ranges")->trigger();
   check(!classic->isChecked() && !collapsed->isChecked() && tabs->tabText(tabs->currentIndex()) == "TF appearance",

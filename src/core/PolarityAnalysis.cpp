@@ -11,7 +11,9 @@ constexpr double pi = 3.14159265358979323846;
 struct Sample { double frequency, phase; };
 using Curve = std::vector<Sample>;
 Curve samples(const MTStationData &station, unsigned component) {
-  const RealDataType real[] = {RealZxy, RealZyx}, imag[] = {ImagZxy, ImagZyx}, phase[] = {PhsZxy, PhsZyx};
+  const RealDataType real[] = {RealZxy, RealZyx, RealZxx, RealZyy, RealTzx, RealTzy};
+  const RealDataType imag[] = {ImagZxy, ImagZyx, ImagZxx, ImagZyy, ImagTzx, ImagTzy};
+  const RealDataType phase[] = {PhsZxy, PhsZyx, PhsZxx, PhsZyy};
   Curve result;
   for(unsigned i = 0; i < station.frequencies().size(); ++i) {
     const double f = station.frequencies()[i];
@@ -22,7 +24,7 @@ Curve samples(const MTStationData &station, unsigned component) {
          std::hypot(x, y) < 3. * std::max(ex, ey)) continue;
       value = std::atan2(y, x) * 180. / pi;
     } else {
-      if(!station.scalar_value(phase[component], i, value, error) || !std::isfinite(error) ||
+      if(component >= 4 || !station.scalar_value(phase[component], i, value, error) || !std::isfinite(error) ||
          error <= 0. || error > 180. / (3. * pi)) continue;
     }
     result.push_back({f, std::remainder(value, 360.)});
@@ -40,9 +42,35 @@ const Sample *match(const Curve &curve, double frequency) {
 }
 using PhaseStatistics::separation;
 using PhaseStatistics::consensus;
+Component compareCurves(const Curve &curve, const std::vector<const Curve *> &nearby, double tolerance) {
+  Component component;
+  component.usable = curve.size();
+  for(const auto &sample : curve) {
+    if(match(curve, sample.frequency) != &sample) continue;
+    std::vector<double> phases;
+    for(const auto *neighbour : nearby)
+      if(const auto *other = match(*neighbour, sample.frequency)) phases.push_back(other->phase);
+    double reference; unsigned count;
+    if(!consensus(phases, tolerance, reference, count)) continue;
+    component.points.push_back({1. / sample.frequency, sample.phase, reference, count});
+    if(separation(sample.phase + 180., reference) <= tolerance) ++component.reversed;
+  }
+  return component;
+}
 }
 bool Component::supported() const { return points.size() >= 3 && points.size() >= .6 * usable; }
 bool Component::candidate() const { return supported() && reversed >= .8 * points.size(); }
+
+Component compare(const MTStationData &station, const std::vector<const MTStationData *> &references,
+                  unsigned component, double toleranceDegrees) {
+  if(component >= 6 || !std::isfinite(toleranceDegrees) || toleranceDegrees <= 0. || toleranceDegrees > 60.)
+    throw std::invalid_argument("Invalid polarity comparison settings.");
+  std::vector<Curve> curves;
+  for(const auto *site : references) curves.push_back(samples(*site, component));
+  std::vector<const Curve *> nearby;
+  for(const auto &curve : curves) nearby.push_back(&curve);
+  return compareCurves(samples(station, component), nearby, toleranceDegrees);
+}
 
 std::vector<Station> analyse(const MTSurveyData &survey, const Options &options) {
   if(options.neighbours < 3 || !std::isfinite(options.radiusKm) || options.radiusKm <= 0. ||
@@ -67,18 +95,9 @@ std::vector<Station> analyse(const MTSurveyData &survey, const Options &options)
     if(nearby.size() > options.neighbours) nearby.resize(options.neighbours);
     Station result; result.name = names[i];
     for(unsigned c = 0; c < 2; ++c) {
-      auto &component = result.components[c];
-      component.usable = curves[i][c].size();
-      for(const auto &sample : curves[i][c]) {
-        if(match(curves[i][c], sample.frequency) != &sample) continue;
-        std::vector<double> phases;
-        for(const auto &neighbour : nearby)
-          if(const auto *other = match(curves[neighbour.second][c], sample.frequency)) phases.push_back(other->phase);
-        double reference; unsigned count;
-        if(!consensus(phases, options.toleranceDegrees, reference, count)) continue;
-        component.points.push_back({1. / sample.frequency, sample.phase, reference, count});
-        if(separation(sample.phase + 180., reference) <= options.toleranceDegrees) ++component.reversed;
-      }
+      std::vector<const Curve *> references;
+      for(const auto &neighbour : nearby) references.push_back(&curves[neighbour.second][c]);
+      result.components[c] = compareCurves(curves[i][c], references, options.toleranceDegrees);
     }
     results.push_back(std::move(result));
   }

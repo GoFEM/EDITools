@@ -1,4 +1,5 @@
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/StationMarkers.h"
 #include "ui/maps/SurveyMapPlot.h"
 #include "ui/plots/PlotColorMaps.h"
 #include "ui/FileLabels.h"
@@ -549,7 +550,9 @@ void FitStatisticsWindow::drawMap(SurveyMapPlot *plot, QCPColorScale *scale, int
     auto *point = plot->addGraph();
     point->setData(QVector<double>{position.second[1]}, QVector<double>{position.second[0]});
     point->setLineStyle(QCPGraph::lsNone);
-    point->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssCircle, QColor("#555555"), color, 9));
+    const auto &marker = survey->get_station_data(position.first).marker();
+    point->setScatterStyle(marker.custom() ? StationMarkers::quantitative(marker, color) :
+      QCPScatterStyle(QCPScatterStyle::ssCircle, QColor("#555555"), color, 9));
     point->setName(QString::fromStdString(position.first));
     if(!stationNames->isChecked()) continue;
     auto *label = new QCPItemText(plot);
@@ -557,7 +560,7 @@ void FitStatisticsWindow::drawMap(SurveyMapPlot *plot, QCPColorScale *scale, int
     label->setPositionAlignment(Qt::AlignLeft | Qt::AlignBottom);
     label->setText(QString::fromStdString(position.first).section('_', -1));
     label->setFont(QFont(font().family(), 7));
-    label->setPadding(QMargins(3, 0, 0, 2));
+    label->setPadding(QMargins(marker.custom() ? marker.size / 2 + 2 : 3, 0, 0, 2));
   }
   plot->fitStations();
   plot->replot();

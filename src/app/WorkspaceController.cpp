@@ -23,6 +23,7 @@
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <algorithm>
 #include <iterator>
 
@@ -176,7 +177,7 @@ WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
     auto selection = host.navigator->selected();
     if (selection.empty() && ui->stationList->currentItem())
       selection.insert(host.navigator->current().toStdString());
-    return new AutoMaskReview(
+    auto *review = new AutoMaskReview(
         &host, host.session.survey, selection, host.linkTensorMasksAction->isChecked(),
         host.autoMaskWorkflow->currentOptions(), host.autoMaskWorkflow->pairDiagonals(),
         [this, changed] {
@@ -184,6 +185,22 @@ WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
           changed();
         },
         &host.session.history);
+    connect(review, &AutoMaskReview::inspectPolarity, this, [this](const QString &name, const QString &evidence) {
+      host.navigator->select(name);
+      if(auto *view = dynamic_cast<PolarityWindow *>(openWorkspace("polarity")))
+        view->showEvidence(name, evidence);
+    });
+    connect(review, &AutoMaskReview::openSource, this, [this, review](std::shared_ptr<MTSurveyData> data) {
+      if(!host.session.survey || !host.session.survey->resampling_source()) return;
+      auto *window = host.openSurveyCopy(std::move(data));
+      window->autoMaskWorkflow->setOptions(review->options());
+      window->navigator->select(host.navigator->current());
+      if(auto *layout = dynamic_cast<PeriodLayoutWindow *>(window->workspace->openWorkspace("periods")))
+        layout->useSavedGrid(*host.session.survey);
+      window->workspace->showTF();
+      window->statusBar()->showMessage(tr("Source copy. Review measurements here, then use Period layout to preview the saved grid and create a new survey."), 15000);
+    });
+    return review;
   }
   return nullptr;
 }
@@ -202,6 +219,8 @@ QWidget *WorkspaceController::openWorkspace(const QString &type, bool create, co
   auto *view = createWorkspaceView(type);
   if (!view)
     return nullptr;
+  if (auto *layers = view->control<QToolButton>("mapLayers"))
+    MapBackground::addTopographyToggle(layers, host.topographyVisible);
   for (auto *map : view->centralMaps())
     sharedMapHost->addWidget(map);
   connect(view, &WorkspaceView::centralMapChanged, this, [this, view] {
@@ -360,7 +379,7 @@ void WorkspaceController::restoreWorkspace(const QJsonObject &state) {
       const auto layers = settings["mapLayers"].toInt(MapBackground::availableLayers());
       for (auto *action : host.findChild<QAction *>("actionMap_layers")->menu()->actions()) {
         const int bit = action->data().toInt();
-        if (action->isCheckable() && bit != MapBackground::OpenStreetMap)
+        if (action->isCheckable() && bit && bit != MapBackground::OpenStreetMap)
           action->setChecked(action->isEnabled() && (layers & bit));
       }
       host.mapCoordinateSwitch->setCurrentIndex(settings["coordinates"].toInt());

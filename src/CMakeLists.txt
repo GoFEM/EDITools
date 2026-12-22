@@ -3,6 +3,12 @@ add_library(editools_data STATIC
   core/AutoMask.cpp
   core/AutoMask.h
   core/AutoMaskSeries.h
+  core/AutoMaskSource.cpp
+  core/AutoMaskSource.h
+  core/AutoMaskBands.cpp
+  core/AutoMaskBands.h
+  core/AutoMaskTipper.cpp
+  core/AutoMaskTipper.h
   core/AutoMaskSpatial.cpp
   core/AutoMaskSpatial.h
   core/AutoMaskPeriod.cpp
@@ -39,6 +45,7 @@ add_library(editools_data STATIC
   core/PolarityAnalysis.h
   core/ProfileAnalysis.cpp
   core/ProfileAnalysis.h
+  core/StationMarker.h
   core/SurveyCoordinates.cpp
   core/SurveyCoordinates.h
   core/SurveyExport.cpp
@@ -112,6 +119,8 @@ add_library(editools_ui STATIC
   ui/dialogs/ExportNativeMTDialog.h
   ui/dialogs/ExportPreview.cpp
   ui/dialogs/ExportPreview.h
+  ui/dialogs/StationMarkerEditor.cpp
+  ui/dialogs/StationMarkerEditor.h
   ui/dialogs/SurveyCoordinatesDialog.cpp
   ui/dialogs/SurveyCoordinatesDialog.h
   ui/dialogs/TopographyDialog.cpp
@@ -126,12 +135,16 @@ add_library(editools_ui STATIC
   ui/maps/OsmTiles.cpp
   ui/maps/OsmTiles.h
   ui/maps/SharedMapInteraction.h
+  ui/maps/StationMarkers.cpp
+  ui/maps/StationMarkers.h
   ui/maps/SurveyMapPlot.cpp
   ui/maps/SurveyMapPlot.h
   ui/maps/TopographyLayer.cpp
   ui/maps/TopographyLayer.h
   ui/masking/AutoMaskJob.cpp
   ui/masking/AutoMaskJob.h
+  ui/masking/AutoMaskDisplay.cpp
+  ui/masking/AutoMaskDisplay.h
   ui/masking/AutoMaskDialog.cpp
   ui/masking/AutoMaskDialog.h
   ui/masking/AutoMaskSettings.cpp

@@ -15,12 +15,13 @@ template<class T> std::string encoded(const T &object)
 
 class SurveyHistory::Command final : public QUndoCommand {
 public:
-  Command(SurveyHistory &history, const QString &description, Exchange exchange)
-    : QUndoCommand(description), history(history), exchange(std::move(exchange)) {}
+  Command(SurveyHistory &history, const QString &description, Exchange exchange, std::function<void()> refresh)
+    : QUndoCommand(description), history(history), exchange(std::move(exchange)), refresh(std::move(refresh)) {}
   void undo() override {
     exchange(*history.survey, history.previous);
     history.cached.reset();
-    if(history.restored) history.restored();
+    if(refresh) refresh();
+    else if(history.restored) history.restored();
   }
   void redo() override {
     if(first) first = false; // The editor already applied the transaction.
@@ -29,6 +30,7 @@ public:
 private:
   SurveyHistory &history;
   Exchange exchange;
+  std::function<void()> refresh;
   bool first = true;
 };
 
@@ -56,10 +58,10 @@ std::shared_ptr<MTSurveyData> SurveyHistory::original() const
   return initial ? std::make_shared<MTSurveyData>(*initial) : nullptr;
 }
 
-bool SurveyHistory::push(const QString &description, Exchange exchange)
+bool SurveyHistory::push(const QString &description, Exchange exchange, std::function<void()> refresh)
 {
   cached.reset();
-  commands.push(new Command(*this, description, std::move(exchange)));
+  commands.push(new Command(*this, description, std::move(exchange), std::move(refresh)));
   return true;
 }
 
@@ -101,6 +103,27 @@ bool SurveyHistory::recordMasks(const QString &description, const Names &station
         for(auto index : change.samples) mask[index].flip();
       }
   });
+}
+
+bool SurveyHistory::recordMarkers(const QString &description, const Names &stations, std::function<void()> refresh)
+{
+  if(!survey) return false;
+  std::map<std::string, StationMarker> saved;
+  for(const auto &name : stations) {
+    const auto &marker = survey->get_station_data(name).marker();
+    auto &prior = previous.get_station_data(name);
+    if(prior.marker() == marker) continue;
+    saved.emplace(name, prior.marker());
+    prior.set_marker(marker);
+  }
+  if(saved.empty()) return false;
+  return push(description, [saved = std::move(saved)](auto &live, auto &mirror) mutable {
+    for(auto &[name, old] : saved) {
+      auto &marker = live.get_station_data(name).station_marker;
+      std::swap(marker, old);
+      mirror.get_station_data(name).set_marker(marker);
+    }
+  }, std::move(refresh));
 }
 
 bool SurveyHistory::recordActivity(const QString &description)
@@ -151,7 +174,8 @@ bool SurveyHistory::recordStations(const QString &description, const Names &stat
     const bool present = survey->is_station_present(name);
     if(previous.is_station_present(name)) {
       auto &prior = previous.get_station_data(name);
-      if(present && encoded(prior) == encoded(survey->get_station_data(name))) continue;
+      if(present && prior.marker() == survey->get_station_data(name).marker() &&
+         encoded(prior) == encoded(survey->get_station_data(name))) continue;
       saved.emplace(name, std::move(prior));
     } else if(present) saved.emplace(name, std::nullopt);
     else continue;
@@ -266,7 +290,7 @@ bool SurveyHistory::recordDecimation(const QString &description)
   });
 }
 
-bool SurveyHistory::recordTerrain(const QString &description)
+bool SurveyHistory::recordTerrain(const QString &description, std::function<void()> refresh)
 {
   if(!survey) return false;
   std::map<std::string, double> elevations;
@@ -292,5 +316,5 @@ bool SurveyHistory::recordTerrain(const QString &description)
       std::swap(value, height);
       mirror.get_station_data(name).location[2] = height;
     }
-  });
+  }, std::move(refresh));
 }

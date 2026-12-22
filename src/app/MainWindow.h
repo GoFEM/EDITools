@@ -100,6 +100,9 @@ private slots:
 
 private:
   MapBackground *mapBackground;
+  QAction *topographyVisible;
+  void syncTopography();
+  void refreshTopography();
   void setupListContextMenu();
   void setupRibbon();
   friend class WorkspaceController;
@@ -160,7 +163,7 @@ private:
   std::unique_ptr<RhoPlusOverlay> rhoPlusOverlay;
   ImpedanceAnalysis::RhoPlusOptions rhoPlusOptions;
   void exportSurveyReport();
-  void openSurveyCopy(std::shared_ptr<MTSurveyData> survey);
+  MainWindow *openSurveyCopy(std::shared_ptr<MTSurveyData> survey);
 };
 
 #endif // MAINWINDOW_H

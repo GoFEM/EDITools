@@ -19,12 +19,14 @@ public:
   AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
                    const std::vector<std::shared_ptr<MTDataPlot>> &plots, QAction *linkTensorMasks);
   WorkspaceView *settingsView() const { return settingsWorkspace; }
+  QWidget *reviewBanner() const { return banner; }
   AutoMask::Options currentOptions() const { return options; }
-  void resetOptions() {
-    options = {};
+  void setOptions(const AutoMask::Options &value) {
+    options = value;
     syncOptions();
     optionsChanged();
   }
+  void resetOptions() { setOptions({}); }
   bool pairDiagonals() const;
   void setData(std::shared_ptr<MTSurveyData> survey, const QString &station);
   void setSelection(std::set<std::string> stations, int row, int rowCount);
@@ -32,6 +34,7 @@ signals:
   void masksApplied();
   void settingsRequested();
   void reviewRequested();
+  void findingsRequested();
   void navigateRequested(int direction);
 private:
   void refresh();
@@ -43,7 +46,7 @@ private:
   void applyCurrent(bool next);
   void applySelected();
   void review();
-  void paint(const AutoMask::Edits &edits);
+  void paint(const AutoMask::Edits &edits, const AutoMask::Result *review = nullptr);
   QMainWindow &window;
   SurveyHistory &history;
   std::vector<std::shared_ptr<MTDataPlot>> plots;
@@ -59,6 +62,8 @@ private:
   std::array<QAction *, AutoMask::criterionCount> criteria;
   std::array<QAction *, 4> components;
   QLabel *status;
+  QWidget *banner;
+  QLabel *bannerText;
   QTimer *timer;
   AutoMaskJob job;
   std::shared_ptr<const MTSurveyData> snapshot;

@@ -1,4 +1,5 @@
 #include "ui/masking/GroupMaskPlots.h"
+#include "ui/masking/AutoMaskDisplay.h"
 #include "core/MTSurveyData.h"
 #include "ui/plots/MTDataPlot.h"
 #include <QCheckBox>
@@ -121,6 +122,26 @@ void GroupMaskPlots::setEdits(const GroupMaskEdits &edits, bool unmask)
         curve.pending->addData(curve.periods[i], curve.values[i]);
   }
   for(auto *plot : plots) plot->replot();
+}
+
+void GroupMaskPlots::highlight(const std::string &station, RealDataType type, double first, double last)
+{
+  for(auto *rect : highlights) rect->parentPlot()->removeItem(rect);
+  highlights.clear();
+  std::set<unsigned> panes;
+  for(const auto &curve : curves) {
+    const bool match = curve.station == station && curve.type == type;
+    const auto &colors = curve.pane == 2 ? PlotColors::tipperScalarColors() : PlotColors::componentColors();
+    auto color = colors[curve.component];
+    if(!station.empty() && !match) color.setAlpha(curve.station == station ? 115 : 28);
+    curve.observed->setPen(QPen(color, match ? 2. : 1.));
+    curve.observed->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssCircle, color, match ? 6. : 3.));
+    if(match && first > 0. && last >= first && panes.insert(curve.pane).second) {
+      auto *plot = plots[curve.pane];
+      highlights.push_back(AutoMaskDisplay::shade(plot, plot->axisRect(), first, last));
+    }
+  }
+  for(auto *plot : plots) plot->replot(QCustomPlot::rpQueuedReplot);
 }
 
 void GroupMaskPlots::fitAxes()

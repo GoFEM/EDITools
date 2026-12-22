@@ -19,6 +19,7 @@ public:
   PolarityWindow(QWidget *parent, SurveyHistory &history, std::function<void()> changed);
   void setData(std::shared_ptr<MTSurveyData> data, const QString &selected = {});
   void selectStation(const QString &name) override;
+  void showEvidence(const QString &name, const QString &text);
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
   void analyse();
@@ -37,4 +38,5 @@ private:
   std::array<QCustomPlot *, 2> plots;
   QPushButton *applyButton, *suggestion;
   QLabel *status;
+  QLabel *evidence;
 };

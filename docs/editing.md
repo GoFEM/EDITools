@@ -7,6 +7,7 @@
 - [Linked impedance and phase-tensor masks](#linked-impedance-and-phase-tensor-masks)
 - [Group masking](#group-masking)
 - [Auto masking](#auto-masking)
+- [Mask diagnostics](#mask-diagnostics)
 - [Edit history](#edit-history)
 
 ## Component visibility
@@ -123,8 +124,29 @@ curves; period axes stay synchronized and **Fit view** restores the overview.
 
 ## Auto masking
 
-On the TF **Auto mask** ribbon, turn on **Preview** to mark candidates with
-red circles on the station plots, including tipper lines or arrow anchors.
+Select a station and turn on **Auto mask → Preview** in TF view.
+Red circles show the edits **Apply** will make, including associated masks
+on visible plots. Amber bands mark intervals for inspection. A thin amber
+strip at the top of the tipper plot shows low precision. Hover over a
+measurement to see its contributing frequencies and reported and effective
+standard errors. Real and imaginary errors appear separately when they differ.
+
+Click **Review findings…** above the plots to inspect the current station.
+Click a finding to highlight its component and see the relevant measurements.
+Check the finding to stage all its verified targets. Uncheck individual
+points for exceptions. A partly checked finding includes some of its
+targets, even when they were chosen through another overlapping finding.
+**Keep** unchecks the current group. **Review bands** selects the first
+band on the component. **All findings** returns to the point table.
+
+For a component warning, **Mask XY, keep XX** stages the entire verified
+XY component without adding XX. The equivalent YX action keeps YY.
+The global pairing preference stays in place. Check the counts of direct,
+paired and linked PT edits below the table before **Apply checked**.
+Changing station in **Current station** scope starts a fresh review and
+discards unapplied choices. Use **Selected sites** or **All enabled sites**
+to keep choices across stations.
+
 **Previous / Next** selects the new station in the table, scrolls it into view
 and highlights it on the shared map. This replaces the previous table selection.
 **Apply** masks the current preview. **Apply + next** also advances.
@@ -140,8 +162,7 @@ once the current preview contains suggested edits.
 - **Detailed review** opens a workspace tab with its own copy of the settings.
   On **Mask review**, choose the scope and click **Analyze** to see a table of
   scores, per-point checkboxes and plots. Selecting a station in the main
-  table brings its first visible result into view. The review keeps its
-  original group of sites and checked points. After changing data or thresholds,
+  table brings its first visible result into view. After changing data or thresholds,
   run **Analyze** again. The ribbon also controls associated edits, CSV export
   and **Apply checked**.
 - Both calculations show progress. **Cancel** discards the entire calculation
@@ -179,10 +200,61 @@ the TF view and each review tab.
 The [score](development.md#reproducing-an-auto-mask-score) ranks evidence
 from 0 to 100 without estimating probability. The strongest
 response check carries most of the weight. Other response checks together add
-at most 10 points because they use the same observations. A large reported
-uncertainty can qualify on its own and gives more support when a response
+at most 10 points because they use the same observations. A large effective
+impedance uncertainty can qualify on its own and gives more support when a response
 check also flags the point. Raising **Min flags** can exclude noisy data
 identified by uncertainty alone.
+
+### Mask diagnostics
+
+**Native (v2)** is the default, including for projects saved before the
+policy selector was introduced. Saved thresholds and component choices
+still apply. **Legacy (v1)** scores the displayed values, fits Rho+ jointly
+across the component and allows tipper errors to vote. The selector and
+diagnostic settings are saved with the workspace.
+
+These are screening tests. Check field records and nearby stations before
+interpreting a pattern as equipment failure or source coupling.
+
+| Finding | What to inspect |
+| --- | --- |
+| Original errors | The original real or imaginary standard error exceeds **Above (Ω)**, initially 1e10 Ω, or its variance matches the square of a declared EDI missing marker. The latter also applies to tippers. Overriding an error with a floor preserves the evidence. A routine floor adjustment alone never qualifies. |
+| Component | All available numeric pairs have extreme original errors, or a matched delivery table explicitly lists zero cells. The whole component is available for manual review. |
+| Phase ramp | The unwrapped phase changes by 30–60° in magnitude per decade of period. The RMS departures from straight lines are at most 3° in phase and 0.04 decades in log resistivity. A positive ramp with log-resistivity slope −1.2 to −0.8 and final phase 80–100° modulo 180° gets a separate label. |
+| Possible electric near-field response | Log-resistivity slope 0.85–1.15, RMS at most 0.05 decades and at least 80% of phases within 12° of zero modulo 180°. |
+| Sustained Rho+ misfit | At least 70% of stable band-fit residuals exceed 3σ. Extreme original errors or matched EDI errors reaching the signal amplitude across at least half the band raise the review priority. |
+| Local tipper peak | Compare the complex tipper with an interpolation between its two native neighbours in log period. Each flank must be within 0.20 decades. A local maximum must exceed both 0.10 in magnitude and four combined errors. The test allows smooth zero crossings. |
+| Possible polarity reversal | **Inspect polarity** opens the same station with the native phase comparison for all six components. Verify the proposed electric row or magnetic column against acquisition records. A polarity finding supplies no mask targets and changes no signs. |
+
+Shape windows and Rho+ review intervals start at six native measurements
+spanning at least half a decade. A mask or a period ratio above **Gap ratio**
+(initially 2.09) breaks the interval. Overlapping windows are merged.
+Neither shape matches nor sustained Rho+ discrepancies add automatic votes.
+
+**Tipper errors → Review only** keeps the absolute uncertainty for residual
+normalization and the audit. Above-limit errors add no votes or score bonuses.
+For example, Aggressive multiplies 0.05 by 0.75. Its effective limit of 0.0375
+is below a 0.05 floor, so even smooth tippers can exceed it. **Mask settings**
+shows the effective limit and a warning. Choose **Allow votes** to include
+tipper uncertainty in automatic selection.
+
+**Main EDI folder…** and **Station CSV…** add optional comparisons for the
+current session. Match the station file stem exactly or use a unique match
+after removing a trailing `_invprep`. The EDI comparison requires unique
+frequencies within **Period match (%)** and matching complex values after
+unit conversion. The CSV requires `station` and at least one of
+`invprep_zxy_cells`, `invprep_zyx_cells` or `invprep_tipper_cells`. Blank
+counts stay unavailable. Reference files and paths are excluded from projects
+and audit exports.
+
+For resampled data the checks use the saved source measurements. A grid
+value can have one exact parent or multiple contributing endpoints. All
+links must resolve uniquely and reproduce the current complex value.
+A single suspect endpoint puts the dependent values up for review.
+Automatic selection requires all their contributing measurements to qualify.
+Unverified targets stay disabled. Grid masks leave the source intact.
+Use **Open source…** in the review to work on a copy, then use
+[Period layout](periods.md#creating-a-survey) to create a fresh survey.
 
 ### What the five checks measure
 
@@ -208,12 +280,12 @@ identified by uncertainty alone.
   departure (15° or 0.05 for tippers by default). A raw difference with
   insufficient local support remains available for review. Spatial
   comparisons ignore impedance amplitude.
-- **Uncertainty** compares reported errors with the configured limits. Defaults
+- **Uncertainty** compares effective errors with the configured limits. Defaults
   are 50% of resistivity, 15° of phase and 0.05 for either tipper part.
   The largest error divided by its limit is compared with the preset
   multiplier. This works at endpoints and for zero tippers. Exceeding the
   limit for at least three consecutive periods in the same channel adds
-  support without adding votes.
+  support without adding votes when uncertainty is eligible to vote.
 - **Noisy band** looks for at least three consecutive reversals in one
   channel. Both steps at each reversal must exceed the threshold times
   their combined measurement error. Rising errors inside the band strengthen
@@ -238,6 +310,11 @@ for review. **Flagged only** includes zero-vote diagnostics and manually
 checked points. Check or uncheck any row to adjust the plotted plan. **CSV…**
 records the settings, scores, raw flags, Rho+ run length and vote, window and
 band support, confidence, reasons and manual choices without source paths.
+The audit also lists policy, matched reference coverage, finding codes,
+native and current frequencies, original and effective errors and the
+exact direct and associated edits. Lines beginning with `#` contain
+settings and grouped evidence. A vertical bar separates multiple values
+in a field. Shared PT targets count once in the plan.
 
 **Pair diagonals** adds Zxx for checked Zxy points and Zyy for Zyx.
 **Link Z / PT** adds phase tensor masks. Both can be disabled. A tipper

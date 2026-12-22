@@ -5,6 +5,9 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QLineEdit;
+class QLabel;
+class QPushButton;
 class QSpinBox;
 class WorkspaceView;
 
@@ -15,6 +18,7 @@ public:
   AutoMaskSettings(const AutoMask::Options &options, WorkspaceView &view);
   AutoMask::Options options() const;
   void setOptions(const AutoMask::Options &options);
+  void setTipperFloor(double value);
   static QStringList criterionNames();
   static QStringList criterionHelp();
 signals:
@@ -22,8 +26,18 @@ signals:
 private:
   void setSensitivity(const AutoMask::Options &options);
   void updateControls();
+  void loadReference(bool edi);
   WorkspaceView &view;
   QComboBox *preset;
+  QComboBox *policy, *tipperAction;
+  QCheckBox *sourceErrors, *shapes, *bandFits, *tipperPeaks, *polarity;
+  QLineEdit *extremeError;
+  QSpinBox *bandSamples;
+  QDoubleSpinBox *bandGap, *bandSpan, *bandFraction, *bandSigma, *peakDifference, *peakSigma, *peakSpacing;
+  QLabel *tipperLimit, *coverage;
+  QPushButton *mainEdi, *delivery, *clearReferences;
+  double floor = 0.;
+  std::shared_ptr<const AutoMask::ReferenceData> references;
   QCheckBox *multiscale, *empiricalScatter;
   std::array<QCheckBox *, 4> components;
   std::array<QCheckBox *, AutoMask::criterionCount> criteria;

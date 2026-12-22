@@ -20,6 +20,7 @@
 - [Linked impedance and phase-tensor masks](editing.md#linked-impedance-and-phase-tensor-masks)
 - [Group masking](editing.md#group-masking)
 - [Auto masking](editing.md#auto-masking)
+- [Original errors, curve shapes and tipper peaks](editing.md#mask-diagnostics)
 - [Edit history](editing.md#edit-history)
 
 ### [Response analysis](analysis.md)
@@ -32,6 +33,7 @@
 
 ### [Maps and geographic layers](maps.md)
 
+- [Station markers](maps.md#station-markers)
 - [Station, induction-vector and phase-tensor maps](maps.md#station-induction-vector-and-phase-tensor-maps)
 - [Geographic map layers](maps.md#geographic-map-layers)
   - [Data setup for source builds](maps.md#data-setup-for-source-builds)

@@ -1,5 +1,6 @@
 #include "ui/masking/AutoMaskWorkflow.h"
 #include "ui/masking/AutoMaskDialog.h"
+#include "ui/masking/AutoMaskDisplay.h"
 #include "ui/masking/AutoMaskSettings.h"
 #include "ui/workspace/WorkspaceView.h"
 #include "ui/plots/MTDataPlot.h"
@@ -7,6 +8,8 @@
 #include "ui/workspace/SurveyHistory.h"
 #include <QAction>
 #include <QLabel>
+#include <QHBoxLayout>
+#include <QPushButton>
 #include <QMainWindow>
 #include <QProgressDialog>
 #include <QSignalBlocker>
@@ -19,7 +22,7 @@ AutoMaskWorkflow::AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
   auto action = [&](const char *name, const QString &text, const QString &help, bool checkable = false) {
     auto *a = new QAction(text, &window); a->setObjectName(name); a->setToolTip(help); a->setCheckable(checkable); return a;
   };
-  preview = action("actionAuto_mask_preview", tr("Preview"), tr("Show high-confidence candidates as red circles on the main plots. Refreshes when the station, data or settings change. Preview does not change masks."), true);
+  preview = action("actionAuto_mask_preview", tr("Preview"), tr("Red circles show edits Apply will make. Amber bands need review. The strip at the top indicates low precision. Hover for the original errors and contributing frequencies."), true);
   settings = action("actionAuto_mask_settings", tr("Settings…"), tr("Set thresholds, required votes and neighbour limits. Detailed review starts with a copy of these settings."));
   details = action("actionAuto_masking", tr("Detailed review…"), tr("Review scores, check individual candidates and export an audit for selected sites."));
   previous = action("actionAuto_mask_previous", tr("Previous"), tr("Select the previous station in the table and highlight it on the map without applying masks."));
@@ -41,6 +44,20 @@ AutoMaskWorkflow::AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
     connect(components[c], &QAction::toggled, this, [this, c](bool on) { options.components[c] = on; optionsChanged(); });
   }
   status = new QLabel(&window); status->setObjectName("autoMaskStatus"); window.statusBar()->addPermanentWidget(status);
+  banner = new QWidget(&window);
+  banner->setObjectName("autoMaskBanner");
+  auto *layout = new QHBoxLayout(banner);
+  layout->setContentsMargins(6, 2, 6, 3);
+  bannerText = new QLabel(banner);
+  bannerText->setObjectName("autoMaskWarning");
+  bannerText->setTextFormat(Qt::PlainText);
+  bannerText->setWordWrap(true);
+  bannerText->setStyleSheet("color:#774000; background:#fff3d4; padding:4px; border-left:3px solid #d88a08");
+  layout->addWidget(bannerText, 1);
+  auto *review = new QPushButton(tr("Review findings…"), banner);
+  review->setObjectName("autoMaskReviewFindings");
+  layout->addWidget(review);
+  connect(review, &QPushButton::clicked, this, &AutoMaskWorkflow::findingsRequested);
   timer = new QTimer(this); timer->setSingleShot(true); timer->setInterval(120);
   connect(timer, &QTimer::timeout, this, &AutoMaskWorkflow::analyseCurrent);
   connect(preview, &QAction::toggled, this, [this] { refresh(); });
@@ -60,7 +77,11 @@ AutoMaskWorkflow::AutoMaskWorkflow(QMainWindow &window, SurveyHistory &history,
   refresh();
 }
 void AutoMaskWorkflow::setData(std::shared_ptr<MTSurveyData> data, const QString &station) {
-  survey = std::move(data); current = station.toStdString(); refresh();
+  survey = std::move(data);
+  current = station.toStdString();
+  settingsEditor->setTipperFloor(survey && survey->is_station_present(current) ?
+    survey->get_station_data(current).error_floor_fraction() : 0.);
+  refresh();
 }
 void AutoMaskWorkflow::setSelection(std::set<std::string> stations, int row, int rowCount) {
   if(busy && selected != stations) refresh();
@@ -73,10 +94,35 @@ void AutoMaskWorkflow::syncOptions() {
   for(unsigned k = 0; k < criteria.size(); ++k) { const QSignalBlocker b(criteria[k]); criteria[k]->setChecked(options.criteria[k]); }
   for(unsigned c = 0; c < components.size(); ++c) { const QSignalBlocker b(components[c]); components[c]->setChecked(options.components[c]); }
 }
-void AutoMaskWorkflow::paint(const AutoMask::Edits &edits) {
+void AutoMaskWorkflow::paint(const AutoMask::Edits &edits, const AutoMask::Result *review) {
   const auto found = edits.find(current);
   const std::vector<std::pair<RealDataType, double>> empty;
-  for(const auto &plot : plots) plot->set_mask_preview(found == edits.end() ? empty : found->second);
+  for(const auto &plot : plots) plot->set_mask_preview(found == edits.end() ? empty : found->second, review);
+  banner->hide();
+  if(!review || review->findings.empty()) return;
+  QStringList warnings, bands, labels, tips;
+  unsigned precision = 0;
+  for(const auto &f : review->findings) {
+    const auto title = AutoMaskDisplay::title(f);
+    if(f.action == AutoMask::Action::LowPrecision) { precision += f.currentPointIndices.size(); continue; }
+    if(f.scope == AutoMask::Scope::Component) warnings << title;
+    else if(f.code == "TIPPER_PEAK" || f.code == "RAMP_FALLING_RHO" || f.code == "RHO_PLUS_BAND")
+      bands << title;
+    else labels.append(title);
+    tips << title + "\n" + QString::fromStdString(f.detail);
+  }
+  labels = warnings + bands + labels;
+  if(precision) {
+    const auto text = tr("%1 tipper values above error limit · review only").arg(precision);
+    labels << text;
+    tips << text;
+  }
+  const auto count = labels.size();
+  labels = labels.mid(0, 3);
+  if(count > 3) labels << tr("+%1 more").arg(count-3);
+  bannerText->setText(labels.join("   |   "));
+  bannerText->setToolTip(tips.join("\n\n"));
+  banner->setVisible(!labels.isEmpty());
 }
 void AutoMaskWorkflow::optionsChanged() {
   previews.clear();
@@ -126,23 +172,23 @@ void AutoMaskWorkflow::analyseCurrent() {
   });
 }
 void AutoMaskWorkflow::present(const AutoMask::Result &result) {
-  std::vector<bool> checked;
+  const auto checked = AutoMask::defaultSelection(result);
   QStringList reasons;
   const auto names = AutoMaskSettings::criterionNames();
-  unsigned reviewOnly = 0, suspicious = 0, geological = 0;
+  unsigned reviewOnly = 0, suspicious = 0, geological = 0, lowPrecision = 0;
   for(const auto &p : result.points) {
-    checked.push_back(p.candidate);
     reviewOnly += p.rhoReviewOnly();
     suspicious += p.confidence == AutoMask::Confidence::Suspicious;
     geological += p.confidence == AutoMask::Confidence::LikelyGeological;
+    lowPrecision += p.confidence == AutoMask::Confidence::LowPrecision;
     if(!p.candidate) continue;
     QStringList flags;
     for(unsigned k = 0; k < p.flagged.size(); ++k)
-      if(p.flagged[k] && !(k == 0 && p.rhoReviewOnly())) flags << names[k];
+      if(p.flagged[k] && !(k == 0 && p.rhoReviewOnly()) && !(k == 3 && p.uncertaintyReviewOnly)) flags << names[k];
     reasons << tr("%1 · %2 s · %3 · score %4").arg(AutoMask::componentName(p.component)).arg(1./p.frequency, 0, 'g', 6).arg(flags.join(", ")).arg(p.evidence);
   }
   pending = AutoMask::maskPlan(*snapshot, result.points, checked, pair->isChecked(), link->isChecked());
-  paint(pending);
+  paint(pending, &result);
   auto message = tr("Auto mask · %1: %2 high confidence").arg(QString::fromStdString(current)).arg(reasons.size());
   if(suspicious || geological) {
     message += tr(" · %1 for review").arg(suspicious + geological);
@@ -153,7 +199,9 @@ void AutoMaskWorkflow::present(const AutoMask::Result &result) {
     message += tr(" · %1 Rho+ flags withheld").arg(reviewOnly);
     reasons << tr("Open Detailed review for Rho+ flags without another check or across consecutive periods. These flags add no votes.");
   }
+  if(lowPrecision) message += tr(" · %1 low precision").arg(lowPrecision);
   status->setText(message);
+  if(!pending.empty()) reasons.prepend(AutoMaskDisplay::planText(pending));
   status->setToolTip(reasons.isEmpty() ? tr("No candidates with the enabled checks. Open Detailed review for scores and reasons.") : reasons.join('\n'));
   updateActions();
 }
@@ -179,8 +227,7 @@ void AutoMaskWorkflow::applySelected() {
     busy = false;
     if(!outcome.error.isEmpty()) window.statusBar()->showMessage(outcome.error, 10000);
     else if(!outcome.result.cancelled && data == history.snapshot()) {
-      std::vector<bool> checked;
-      for(const auto &point : outcome.result.points) checked.push_back(point.candidate);
+      const auto checked = AutoMask::defaultSelection(outcome.result);
       const auto edits = AutoMask::maskPlan(*data, outcome.result.points, checked, pair->isChecked(), link->isChecked());
       if(!edits.empty()) {
         AutoMask::apply(*survey, edits);

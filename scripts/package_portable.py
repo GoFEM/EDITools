@@ -22,6 +22,27 @@ def run(*args):
     return subprocess.check_output([str(a) for a in args], text=True).strip()
 
 
+def package_record(record, cache):
+    """Explicit installs may omit the license and SHA-256 from conda-meta."""
+    record = record.copy()
+    if not record.get('license'):
+        index = json.loads((cache / 'info/index.json').read_text())
+        record['license'] = index['license']
+    if not record.get('sha256'):
+        name = record.get('fn') or Path(record['url']).name
+        if name not in (cache.name + '.conda', cache.name + '.tar.bz2'):
+            raise RuntimeError(f'Unexpected package filename for {cache.name}: {name}')
+        archive = cache.parent / name
+        if not archive.is_file():
+            raise RuntimeError(f'Missing SHA-256 in conda-meta. Restore the cached archive: {archive}')
+        digest = hashlib.sha256()
+        with archive.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+        record['sha256'] = digest.hexdigest()
+    return record
+
+
 def relocate_prefix(path, prefix):
     """Remove the build prefix while preserving offsets of binary C strings."""
     data = path.read_bytes()
@@ -75,6 +96,13 @@ def write_launch_note(output, platform, source_ref):
         f'EDITools\n\nExtract the entire archive. {launch}\n'
         'Keep the bundled files together. No separate installation is needed.\n'
         'Offline geographic map layers are included.\n\n'
+        'Use Markers for new stations when adding EDIs, or select station rows\n'
+        'and choose Map > Station markers. Use Map layers > Topography below\n'
+        'the map to hide or show a loaded elevation grid.\n\n'
+        'In TF view, turn on Auto mask > Preview and choose Review findings to\n'
+        'inspect the original measurements behind each proposed edit. Native (v2)\n'
+        'is the default, including for older projects. To use the previous scoring\n'
+        'rules, choose Legacy (v1) under Mask diagnostics.\n\n'
         'In Period maps, choose Map tools > Fit view to show all stations. If the\n'
         'saved view excludes every station, the map fits the survey on opening.\n\n'
         'Use the main station table to switch stations in Rho+ validity, polarity\n'
@@ -254,10 +282,10 @@ def main():
     for path in args.eigen.glob('COPYING*'):
         shutil.copy2(path, licenses / 'Eigen' / path.name)
     for key in sorted(used):
-        record = records[key]
         cache = caches.get(key)
         if cache is None:
             raise RuntimeError(f'Package cache is required for license files: {key}')
+        record = package_record(records[key], cache)
         files = cache / 'info/licenses'
         if not files.exists() and (cache / 'share/licenses').exists():
             files = cache / 'share/licenses'

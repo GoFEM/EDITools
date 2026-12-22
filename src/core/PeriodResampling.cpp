@@ -198,6 +198,7 @@ struct PeriodResamplingAccess {
       MTStationData output;
       output.set_size(frequencies.size(), true); output.set_frequencies(frequencies);
       output.station_name = input.station_name; output.file_name = input.file_name;
+      output.set_marker(input.marker());
       output.location = input.location; output.is_active = input.is_active; output.error_floor = input.error_floor;
       std::vector<std::array<Value, 10>> values(output.freqs.size());
       for(unsigned f = 0; f < output.freqs.size(); ++f) {
@@ -311,6 +312,46 @@ std::vector<Sample> layout(const MTStationData &station, unsigned c) {
     result.push_back({p.period, !station.active() || !p.enabled ? Status::Masked : (finite(p.value) ? Status::Existing : Status::Missing)});
   return result;
 }
+std::set<std::string> savedSelection(const MTSurveyData &survey) {
+  std::set<std::string> names;
+  for(const auto &row : survey.resampling_info().records) names.insert(row.station);
+  if(auto *source = survey.resampling_source()) {
+    if(names.size() == source->n_stations() && std::all_of(names.begin(), names.end(),
+       [&](const std::string &name) { return source->is_station_present(name); })) names.clear();
+  }
+  return names;
+}
+
+GridChanges gridChanges(const MTSurveyData &survey) {
+  const auto *source = survey.resampling_source();
+  if(!source) throw std::invalid_argument("No saved source in this survey.");
+  const auto &info = survey.resampling_info();
+  const auto original = resample(*source, info.periods, {info.maximumRatio, info.maskedBarriers}, savedSelection(survey));
+  GridChanges changes;
+  const auto same = [](double a, double b) {
+    return a == b || (std::isnan(a) && std::isnan(b)) ||
+      (std::isfinite(a) && std::isfinite(b) && std::abs(a-b) <= 1.e-10 * std::max(std::abs(a), std::abs(b)));
+  };
+  for(const auto &name : original->get_stations_names()) {
+    if(!survey.is_station_present(name)) { ++changes.layout; continue; }
+    const auto &before = original->get_station_data(name), &now = survey.get_station_data(name);
+    changes.activity += before.active() != now.active();
+    if(before.frequencies() != now.frequencies()) { ++changes.layout; continue; }
+    const auto grid = PeriodResamplingAccess::grid(before);
+    for(unsigned c = 0; c < 10; ++c) {
+      const auto a = PeriodResamplingAccess::points(before, c, grid);
+      const auto b = PeriodResamplingAccess::points(now, c, grid);
+      for(std::size_t i = 0; i < a.size(); ++i) {
+        changes.masks += a[i].enabled != b[i].enabled;
+        changes.values += !same(a[i].value.real(), b[i].value.real()) || !same(a[i].value.imag(), b[i].value.imag());
+        changes.errors += !same(a[i].error, b[i].error) || !same(a[i].imagError, b[i].imagError);
+      }
+    }
+  }
+  for(const auto &name : survey.get_stations_names()) changes.layout += !original->is_station_present(name);
+  return changes;
+}
+
 std::shared_ptr<MTSurveyData> resample(const MTSurveyData &source, const std::vector<double> &periods,
                                      const Options &options, const std::set<std::string> &selection) {
   const auto targets = validate_periods(periods);

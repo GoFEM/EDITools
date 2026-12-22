@@ -1,4 +1,5 @@
 #include "ui/masking/AutoMaskJob.h"
+#include "core/AutoMaskSource.h"
 #include <QProgressDialog>
 #include <QPromise>
 #include <QThreadPool>
@@ -23,6 +24,10 @@ void AutoMaskJob::start(std::shared_ptr<const MTSurveyData> snapshot, std::set<s
                         AutoMask::Options options, std::function<void(Outcome)> finished,
                         QProgressDialog *dialog) {
   cancel();
+  if(indexedSnapshot.lock() != snapshot) {
+    indexedSnapshot = snapshot;
+    sourceIndex = std::make_shared<AutoMask::SourceIndex>(*snapshot);
+  }
   watcher = new QFutureWatcher<Outcome>(this);
   progress = dialog;
   if (progress) {
@@ -50,13 +55,13 @@ void AutoMaskJob::start(std::shared_ptr<const MTSurveyData> snapshot, std::set<s
   promise.setProgressRange(0, int(targets.size()));
   watcher->setFuture(promise.future());
   QThreadPool::globalInstance()->start([snapshot = std::move(snapshot), targets = std::move(targets),
-                                        options, promise = std::move(promise)]() mutable {
+                                        options, index = sourceIndex, promise = std::move(promise)]() mutable {
     Outcome outcome;
     try {
       outcome.result = AutoMask::analyse(*snapshot, targets, options, [&](unsigned done, unsigned) {
         promise.setProgressValue(int(done));
         return !promise.isCanceled();
-      });
+      }, index.get());
     } catch (const std::exception &error) {
       outcome.error = QString::fromUtf8(error.what());
     } catch (...) {

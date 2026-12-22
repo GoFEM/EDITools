@@ -18,6 +18,7 @@
 
 #include "core/Datum.h"
 #include "core/ErrorFloor.h"
+#include "core/StationMarker.h"
 
 using dvector = std::vector<double>;
 using cvector = std::vector<std::complex<double>>;
@@ -35,10 +36,12 @@ class MTStationData
   friend struct NativeMTStationAccess;
   friend struct PeriodResamplingAccess;
   friend struct EDIPeriodMergeAccess;
+  friend struct ProjectStationFields;
 
 private:
   std::string station_name;
   std::string file_name;
+  StationMarker station_marker;
 
   std::vector<double> freqs;
   std::array<double, 3> location{{std::numeric_limits<double>::quiet_NaN(),
@@ -58,6 +61,9 @@ private:
   std::vector<std::vector<bool>> Z_mask, T_mask, PT_mask;
 
   double error_floor = 0.;
+  // Standard errors corresponding to the square of a declared EDI EMPTY
+  // value, after unit conversion. Zero when no declaration was available.
+  std::array<double, 2> edi_empty_error{};
 
   bool is_active = true;
 
@@ -66,6 +72,8 @@ public:
 
   std::string name() const;
   void set_name(std::string new_name);
+  const StationMarker &marker() const { return station_marker; }
+  void set_marker(const StationMarker &marker) { station_marker = marker; }
 
   std::string file_path() const;
   const std::array<double, 3> &position() const;
@@ -119,6 +127,10 @@ public:
   double error_floor_fraction() const { return error_floor; }
   // Valid reported scalar errors, including masked and disabled data.
   std::vector<ErrorFloor::Sample> error_samples() const;
+  // Original and effective scalar errors, including behind a mask. Returns
+  // false for missing measurements and derived quantities.
+  bool measurement_error(RealDataType type, unsigned index, ErrorFloor::Sample &sample) const;
+  bool matches_edi_empty(const ErrorFloor::Sample &sample) const;
 
   // Sensor sign correction in the stored x/y basis, at every period (including
   // masked samples). Errors, error floors, masks and apparent resistivity stay
@@ -181,6 +193,10 @@ private:
         ar & Z_imag_err & Z_imag_err_floor & T_imag_err & T_imag_err_floor;
       else if(Archive::is_loading::value)
         load_shared_errors();
+      if(Archive::is_loading::value) {
+        edi_empty_error = {};
+        station_marker = {};
+      }
   }
 };
 

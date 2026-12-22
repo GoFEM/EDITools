@@ -25,6 +25,8 @@
 #include "core/MTStationData.h"
 #include "ui/plots/TFViewStyle.h"
 
+namespace AutoMask { struct Result; }
+
 namespace PlotColors
 {
   const std::vector<QColor> &componentColors();
@@ -75,7 +77,8 @@ public:
   virtual void set_predicted_data(const MTStationData &data, bool rescaleAxes = false) = 0;
   virtual void clear_predicted_data();
   virtual void clear_observed_data();
-  void set_mask_preview(const std::vector<std::pair<RealDataType, double>> &edits);
+  void set_mask_preview(const std::vector<std::pair<RealDataType, double>> &edits,
+                        const AutoMask::Result *review = nullptr);
 
   void set_associated_plot(MTDataPlot &plot);
   void set_split_components(bool split);
@@ -149,7 +152,13 @@ protected:
   std::array<bool, 4> m_componentVisible{{true, true, true, true}};
   bool m_errorBarsVisible = true;
   bool m_linkTensorMasks = true;
-  std::vector<QCPItemTracer *> m_maskPreview;
+  std::vector<QCPAbstractItem *> m_maskPreview;
+  struct ReviewHint {
+    QCPAxisRect *axis;
+    double first, last, value;
+    QString text;
+  };
+  std::vector<ReviewHint> m_reviewHints;
   QCPAxisRect *m_diagonalAxes = nullptr;
   QCPLegend *m_diagonalLegend = nullptr;
 };

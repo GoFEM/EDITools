@@ -1,9 +1,17 @@
 #include "ui/masking/AutoMaskSettings.h"
+#include "core/AutoMaskSource.h"
+#include "core/MTSurveyData.h"
 #include "ui/ToolTips.h"
 #include "ui/workspace/WorkspaceView.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QDoubleValidator>
+#include <QFileDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -18,7 +26,7 @@ QStringList AutoMaskSettings::criterionHelp() {
     tr("Compare resistivity and phase with a 1-D Rho+ fit. An isolated misfit counts only when another check flags the same component and period. Consecutive misfits may reflect geological structure and are shown for review only. Only converged, grid-stable fits contribute."),
     tr("Compare a point with a local trend in log period, leaving that point out. The larger deviation in log resistivity or circular phase counts once. Tippers use real and imaginary values. The trend needs valid samples on both sides and cannot cross large gaps."),
     tr("Compare impedance phase or complex tipper values with nearby enabled stations, allowing for local trends in the offsets. At least three neighbours and 75% agreement are required. Raw offsets without a reliable trend are for review only."),
-    tr("Flag a large reported resistivity, phase or absolute tipper error, including at endpoints and isolated periods. The threshold multiplies the error limits in the Uncertainty group. Data and error floors stay unchanged."),
+    tr("Compare effective resistivity, phase and absolute tipper errors with their limits times this multiplier. Tipper uncertainty starts in review only. Choose its action under Mask diagnostics."),
     tr("Flag at least three consecutive reversals in one channel. Each step must exceed the threshold times the combined errors at the two periods. This avoids treating an isolated spike on a slope as a noisy band.")};
 }
 
@@ -131,6 +139,75 @@ AutoMaskSettings::AutoMaskSettings(const AutoMask::Options &options, WorkspaceVi
     {tr("Max phase error (°)"), phaseError, tr("Base limit for one-sigma phase error. Either resistivity or phase error exceeding its limit gives one uncertainty flag.")},
     {tr("Max tipper error"), tipperError, tr("Absolute one-sigma error limit for either part of Tzx or Tzy. Zero tippers remain valid.")}});
 
+  const auto diagnostics = tr("Mask diagnostics");
+  policy = new QComboBox(&view);
+  policy->setObjectName("autoMaskPolicy");
+  policy->addItem(tr("Native (v2)"), int(AutoMask::Policy::Native));
+  policy->addItem(tr("Legacy (v1)"), int(AutoMask::Policy::Legacy));
+  tipperAction = new QComboBox(&view);
+  tipperAction->setObjectName("autoMaskTipperAction");
+  tipperAction->addItems({tr("Review only"), tr("Allow votes")});
+  for(auto *box : {policy, tipperAction})
+    connect(box, &QComboBox::currentIndexChanged, this, &AutoMaskSettings::changed);
+  tipperLimit = new QLabel(&view);
+  tipperLimit->setObjectName("autoMaskTipperLimit");
+  view.addToolGroup(diagnostics, tr("Mask policy"), {
+    {tr("Analysis"), policy, tr("Native follows original measurements through verified interpolation records. Legacy scores only the displayed grid, fits Rho+ jointly and allows tipper errors to vote.")},
+    {tr("Tipper errors"), tipperAction, tr("Review only retains error bars and flags without adding votes or score bonuses. Allow votes restores uncertainty-based nominations.")}});
+  policy->setMinimumContentsLength(12);
+  tipperAction->setMinimumContentsLength(12);
+  view.addToolGroup(page, tr("Tipper limit"), {tipperLimit});
+
+  sourceErrors = check("autoMaskSourceErrors", tr("Original errors"), tr("Review extreme reported errors, including those replaced by a floor. A replacement alone is insufficient."));
+  polarity = check("autoMaskPolarity", tr("Polarity"), tr("Check for sustained phase reversals using nearby stations and related channels. This check can never change a sign or mask a value."));
+  extremeError = new QLineEdit(&view);
+  extremeError->setObjectName("autoMaskExtremeError");
+  extremeError->setMaximumWidth(95);
+  auto *positive = new QDoubleValidator(1.e-30, 1.e150, 15, extremeError);
+  positive->setLocale(QLocale::c());
+  extremeError->setValidator(positive);
+  connect(extremeError, &QLineEdit::editingFinished, this, &AutoMaskSettings::changed);
+  view.addToolGroup(diagnostics, tr("Source checks"), {
+    sourceErrors, {tr("Above (Ω)"), extremeError, tr("Absolute reported impedance standard error. Scientific notation is accepted. A declared EDI missing marker squared is also reported.")},
+    polarity});
+
+  shapes = check("autoMaskShapes", tr("Curve shapes"), tr("Review smooth phase ramps, ramps with falling resistivity and possible near-field responses on original periods."));
+  bandFits = check("autoMaskBandFits", tr("Fit Rho+ by band"), tr("Fit separate continuous bands. A sustained stable misfit is for review. Turning this off uses a joint fit for the point test."));
+  bandSamples = integer("autoMaskBandSamples", 3, 500);
+  bandGap = decimal("autoMaskBandGap", 1.01, 100., .1);
+  bandSpan = decimal("autoMaskBandSpan", .01, 10., .1);
+  bandFraction = decimal("autoMaskBandFraction", 1., 100., 5.);
+  bandSigma = decimal("autoMaskBandSigma", .1, 100., .1);
+  view.addToolGroup(diagnostics, tr("Impedance bands"), {
+    shapes, bandFits,
+    {tr("Min samples"), bandSamples, tr("Minimum number of distinct native measurements in a review interval.")},
+    {tr("Min decades"), bandSpan, tr("Minimum log-period span for a shape window or a sustained Rho+ finding.")},
+    {tr("Gap ratio"), bandGap, tr("Break a band at a mask or when the ratio of adjacent usable periods exceeds this value.")},
+    {tr("Rho+ σ"), bandSigma, tr("Count the larger absolute normalized log-resistivity or phase residual at each period.")},
+    {tr("Above (%)"), bandFraction, tr("Minimum percentage of the band exceeding the Rho+ sigma threshold.")}});
+
+  tipperPeaks = check("autoMaskPeaks", tr("Local peaks"), tr("Review local maxima in the complex residual to interpolation between two native flanks. Both thresholds must be exceeded."));
+  peakDifference = decimal("autoMaskPeakDifference", .001, 10., .01);
+  peakSigma = decimal("autoMaskPeakSigma", .1, 100., .5);
+  peakSpacing = decimal("autoMaskPeakSpacing", .01, 2., .01);
+  view.addToolGroup(diagnostics, tr("Tipper peaks"), {
+    tipperPeaks,
+    {tr("Min |ΔT|"), peakDifference, tr("Minimum absolute complex tipper difference.")},
+    {tr("Min σ"), peakSigma, tr("Minimum residual in combined standard errors of the centre and weighted flanks.")},
+    {tr("Max decades"), peakSpacing, tr("Maximum log-period distance to each of the two neighbouring measurements.")}});
+
+  mainEdi = new QPushButton(tr("Main EDI folder…"), &view);
+  delivery = new QPushButton(tr("Station CSV…"), &view);
+  clearReferences = new QPushButton(tr("Clear"), &view);
+  coverage = new QLabel(&view);
+  coverage->setObjectName("autoMaskReferences");
+  view.addToolGroup(diagnostics, tr("Optional references"), {
+    {{}, mainEdi, tr("Compare reported errors only for unique matches with identical complex values. References are kept in this session only.")},
+    {{}, delivery, tr("Load station delivery counts from a CSV with station and invprep_zxy_cells, invprep_zyx_cells or invprep_tipper_cells columns.")},
+    clearReferences, coverage});
+  connect(mainEdi, &QPushButton::clicked, this, [this] { loadReference(true); });
+  connect(delivery, &QPushButton::clicked, this, [this] { loadReference(false); });
+  connect(clearReferences, &QPushButton::clicked, this, [this] { references.reset(); emit changed(); });
   connect(this, &AutoMaskSettings::changed, this, &AutoMaskSettings::updateControls);
   setOptions(options);
 }
@@ -158,6 +235,23 @@ AutoMask::Options AutoMaskSettings::options() const {
   result.maximumTipperError = tipperError->value();
   result.minimumTipperDifference = tipperDeparture->value();
   result.tipperAgreement = tipperAgreement->value();
+  result.policy = static_cast<AutoMask::Policy>(policy->currentData().toInt());
+  result.tipperErrorVotes = tipperAction->currentIndex() == 1;
+  result.sourceErrors = sourceErrors->isChecked();
+  result.shapes = shapes->isChecked();
+  result.polarity = polarity->isChecked();
+  result.bandFits = bandFits->isChecked();
+  result.tipperPeaks = tipperPeaks->isChecked();
+  if(extremeError->hasAcceptableInput()) result.extremeImpedanceError = extremeError->text().toDouble();
+  result.bandSamples = bandSamples->value();
+  result.bandGapRatio = bandGap->value();
+  result.bandDecades = bandSpan->value();
+  result.bandFraction = bandFraction->value()/100.;
+  result.bandSigma = bandSigma->value();
+  result.peakDifference = peakDifference->value();
+  result.peakSigma = peakSigma->value();
+  result.peakSpacing = peakSpacing->value();
+  result.references = references;
   return result;
 }
 
@@ -187,6 +281,25 @@ void AutoMaskSettings::setOptions(const AutoMask::Options &options) {
   tipperError->setValue(options.maximumTipperError);
   tipperDeparture->setValue(options.minimumTipperDifference);
   tipperAgreement->setValue(options.tipperAgreement);
+  policy->setCurrentIndex(policy->findData(int(options.policy)));
+  tipperAction->setCurrentIndex(options.tipperErrorVotes ? 1 : 0);
+  sourceErrors->setChecked(options.sourceErrors);
+  shapes->setChecked(options.shapes);
+  polarity->setChecked(options.polarity);
+  bandFits->setChecked(options.bandFits);
+  tipperPeaks->setChecked(options.tipperPeaks);
+  const auto compact = QString::number(options.extremeImpedanceError, 'g', 6);
+  extremeError->setText(compact.toDouble() == options.extremeImpedanceError ?
+                        compact : QString::number(options.extremeImpedanceError, 'g', 15));
+  bandSamples->setValue(options.bandSamples);
+  bandGap->setValue(options.bandGapRatio);
+  bandSpan->setValue(options.bandDecades);
+  bandFraction->setValue(options.bandFraction*100.);
+  bandSigma->setValue(options.bandSigma);
+  peakDifference->setValue(options.peakDifference);
+  peakSigma->setValue(options.peakSigma);
+  peakSpacing->setValue(options.peakSpacing);
+  references = options.references;
   updateControls();
 }
 
@@ -216,4 +329,71 @@ void AutoMaskSettings::updateControls() {
   for (auto *widget : {tipperDeparture, tipperAgreement}) show(widget, enabled[2] && t);
   for (auto *widget : {rhoError, phaseError}) show(widget, enabled[3] && z);
   show(tipperError, enabled[3] && t);
+  const bool native = current.policy == AutoMask::Policy::Native;
+  show(tipperAction, native && enabled[3] && t);
+  const auto limit = current.maximumTipperError * current.threshold[3];
+  tipperLimit->setText(tr("%1 · %2").arg(limit, 0, 'g', 4)
+    .arg(native && !current.tipperErrorVotes ? tr("review only") : tr("can vote")) +
+    (limit < floor ? tr("\nBelow floor %1").arg(floor, 0, 'g', 4) : QString()));
+  tipperLimit->setToolTip(tr("The effective tipper limit is the absolute error limit times the preset multiplier. Change its action in Mask diagnostics."));
+  show(tipperLimit, enabled[3] && t);
+  show(sourceErrors, native);
+  show(extremeError, native && current.sourceErrors && z);
+  show(polarity, native && z);
+  show(shapes, native && z);
+  show(bandFits, native && enabled[0]);
+  const bool bands = native && z && (current.shapes || (enabled[0] && current.bandFits));
+  show(bandSamples, bands);
+  show(bandGap, bands);
+  show(bandSpan, bands);
+  show(bandFraction, native && enabled[0] && current.bandFits);
+  show(bandSigma, native && enabled[0] && current.bandFits);
+  show(tipperPeaks, native && t && enabled[1]);
+  for(auto *widget : {peakDifference, peakSigma, peakSpacing}) show(widget, native && t && enabled[1] && current.tipperPeaks);
+  show(mainEdi, native);
+  show(delivery, native);
+  show(coverage, native);
+  show(clearReferences, native && references);
+  coverage->setText(references ? tr("%1 EDI · %2 rows").arg(references->edi ? references->edi->n_stations() : 0)
+                    .arg(references->delivery.size()) : tr("No references"));
+  if(native && z && (current.polarity || current.shapes)) {
+    show(radius, true);
+    show(neighbours, true);
+    if(current.polarity) show(agreement, true);
+  }
+}
+
+void AutoMaskSettings::setTipperFloor(double value) {
+  if(floor == value) return;
+  floor = value;
+  updateControls();
+}
+
+void AutoMaskSettings::loadReference(bool edi) {
+  const auto path = edi ? QFileDialog::getExistingDirectory(&view, tr("Choose main EDI folder")) :
+    QFileDialog::getOpenFileName(&view, tr("Station delivery table"), {}, tr("CSV (*.csv)"));
+  if(path.isEmpty()) return;
+  auto data = std::make_shared<AutoMask::ReferenceData>();
+  if(references) *data = *references;
+  try {
+    if(edi) {
+      QDir dir(path);
+      std::vector<std::string> files;
+      for(const auto &file : dir.entryList({"*.edi"}, QDir::Files)) files.push_back(dir.filePath(file).toStdString());
+      if(files.empty()) throw std::runtime_error("No EDI files found in this folder.");
+      auto survey = std::make_shared<MTSurveyData>();
+      const auto duplicates = survey->load_from_edi(files);
+      if(!duplicates.empty()) throw std::runtime_error("Duplicate reference station " + duplicates.front());
+      data->edi = survey;
+    } else {
+      QFile file(path);
+      if(!file.open(QIODevice::ReadOnly)) throw std::runtime_error(file.errorString().toStdString());
+      std::istringstream input(file.readAll().toStdString());
+      data->readDelivery(input);
+    }
+    references = data;
+    emit changed();
+  } catch(const std::exception &error) {
+    QMessageBox::warning(&view, tr("Reference unavailable"), QString::fromUtf8(error.what()));
+  }
 }

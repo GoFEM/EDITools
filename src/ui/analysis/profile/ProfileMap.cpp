@@ -1,5 +1,6 @@
 #include "ui/analysis/profile/ProfileWindowImpl.h"
 #include "ui/maps/MapBackground.h"
+#include "ui/maps/StationMarkers.h"
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -47,6 +48,7 @@ public:
     setVisible(false);
   }
   QPolygonF line, stations, highlighted;
+  int largestMarker = 0;
   QList<QPolygonF> corridor;
 
 protected:
@@ -67,10 +69,11 @@ protected:
     p->setPen(Qt::NoPen);
     p->setBrush(QColor(37, 99, 235, 35));
     p->drawPath(area);
-    p->setPen(QPen(QColor("#c2410c"), 1.));
-    p->setBrush(QColor("#c2410c"));
+    p->setPen(QPen(QColor("#c2410c"), largestMarker ? 1.7 : 1.));
+    p->setBrush(largestMarker ? QBrush(Qt::NoBrush) : QBrush(QColor("#c2410c")));
+    const double radius = largestMarker ? .71 * largestMarker + 2. : 3.5;
     for (const auto &point : pixels(stations))
-      p->drawEllipse(point, 3.5, 3.5);
+      p->drawEllipse(point, radius, radius);
     p->setPen(QPen(QColor("#2563eb"), 1.5));
     p->setBrush(Qt::NoBrush);
     const auto points = pixels(line);
@@ -78,9 +81,9 @@ protected:
     for (const auto &point : points)
       p->drawEllipse(point, 4., 4.);
     p->setPen(QPen(QColor("#d81b60"), 2.));
-    p->setBrush(Qt::white);
+    p->setBrush(largestMarker ? QBrush(Qt::NoBrush) : QBrush(Qt::white));
     for (const auto &point : pixels(highlighted))
-      p->drawEllipse(point, 6., 6.);
+      p->drawEllipse(point, radius + 2.5, radius + 2.5);
   }
 };
 
@@ -135,9 +138,18 @@ void ProfileWindow::Impl::CorridorMap::refresh(const Impl &profile) {
   for (const auto &s : profile.offsets)
     selected.insert(s.name);
   clearItems();
+  for(auto *g : markerGraphs) removeGraph(g);
+  StationMarkers::Groups groups;
+  int largest = 0;
   for (const auto &s : profile.stations) {
-    x.push_back(s.position[0]);
-    y.push_back(s.position[1]);
+    const auto &marker = profile.survey->get_station_data(s.name).marker();
+    if(marker.custom()) {
+      groups[marker].append(QPointF(s.position[0], s.position[1]));
+      largest = std::max(largest, marker.size);
+    } else {
+      x.push_back(s.position[0]);
+      y.push_back(s.position[1]);
+    }
     if (selected.count(s.name)) {
       sx.push_back(s.position[0]);
       sy.push_back(s.position[1]);
@@ -167,6 +179,11 @@ void ProfileWindow::Impl::CorridorMap::refresh(const Impl &profile) {
   graph(1)->setData(sx, sy);
   graph(2)->setData(vx, vy);
   graph(3)->setData(hx, hy);
+  markerGraphs = StationMarkers::draw(this, groups, false);
+  graph(1)->setScatterStyle(largest ? StationMarkers::selection(largest, QColor("#c2410c")) :
+    QCPScatterStyle(QCPScatterStyle::ssDisc, QColor("#c2410c"), 7));
+  graph(3)->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssCircle, QPen(QColor("#d81b60"), 2.),
+    largest ? QBrush(Qt::NoBrush) : QBrush(Qt::white), largest ? 1.42 * largest + 8. : 12.));
   line->setData(order, vx, vy);
   replot();
 }
@@ -297,7 +314,10 @@ void ProfileWindow::Impl::updateSharedMap() {
     std::set<std::string> included;
     for (const auto &s : offsets)
       included.insert(s.name);
+    sharedOverlay->largestMarker = 0;
     for (const auto &station : stations) {
+      const auto &marker = survey->get_station_data(station.name).marker();
+      if (marker.custom()) sharedOverlay->largestMarker = std::max(sharedOverlay->largestMarker, marker.size);
       if (included.count(station.name))
         selected.push_back(station.position);
       if (QString::fromStdString(station.name) == selectedStation)
@@ -363,7 +383,7 @@ void ProfileWindow::setMapLayers(int layers) {
     return;
   impl->map->background->setLayers(layers);
   for (auto *action : control<QToolButton>("mapLayers")->menu()->actions())
-    if (action->isCheckable()) {
+    if (action->isCheckable() && action->data().isValid()) {
       QSignalBlocker block(action);
       action->setChecked(layers & action->data().toInt());
     }

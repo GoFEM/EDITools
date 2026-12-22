@@ -9,12 +9,11 @@ https://gdr.openei.org/submissions/1249
 Licence: Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 
-The demonstration uses a geographic subset of the published EDI archive.
-Station labels are shortened for readability. At recording time, working copies omitted the optional NFREQ attribute on
->FREQ headers for compatibility with the importer. They retained the count
-after // and all measurements. Current builds also accept the original headers. EDITools derives the plotted
-quantities from the published measurements. Mask edits are demonstrated
-and undone in memory; the downloaded EDI measurements are unchanged.
+EDITools loaded 33 stations from the original public EDI files. Station
+labels were shortened for readability. The demonstration shows Rho+ fits,
+reviews masking suggestions from the Balanced preset at MHE8 and masks
+the 0.1–10 s period band at MH05. Both edits were undone in memory.
+The source files are unchanged.
 
 Geographic backgrounds:
 OpenStreetMap contributors, ODbL: https://www.openstreetmap.org/copyright
@@ -22,9 +21,10 @@ Natural Earth, public domain: https://www.naturalearthdata.com/
 Topography: USGS 3DEP, public domain, downloaded through EDITools.
 https://www.usgs.gov/3d-elevation-program
 
-The animation records the actual application interface. Pointer movements, highlighted period bands
-and explanatory captions are added by the recorder. Playback runs at twice
-the scripted interaction speed; network waiting time is condensed.
+The animation shows EDITools at commit afa29db. The recorder adds pointer
+movements, highlights, close-ups and captions. Playback runs at twice the
+scripted interaction speed. The map and terrain download steps reuse
+cached OpenStreetMap tiles and a USGS 3DEP grid with 90 m cells.
 No endorsement by the data providers is implied.
 
 This version follows the southwest–northeast branch from MHW5 to MH07,

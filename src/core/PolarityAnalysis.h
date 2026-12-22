@@ -4,6 +4,7 @@
 #include <vector>
 
 class MTSurveyData;
+class MTStationData;
 namespace PolarityAnalysis {
 struct Options {
   unsigned neighbours = 5;
@@ -28,4 +29,8 @@ struct Station {
 // samples with SNR >= 3 (or equivalent phase error), period matches <= 0.1%,
 // and at least three neighbours with a >=75% circular phase consensus.
 std::vector<Station> analyse(const MTSurveyData &survey, const Options &options = {});
+// The same reliability and consensus tests for one site and a set of
+// preselected neighbours. Components XY, YX, XX, YY, Tzx, Tzy in order.
+Component compare(const MTStationData &station, const std::vector<const MTStationData *> &references,
+                  unsigned component, double toleranceDegrees = 30.);
 }

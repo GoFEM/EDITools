@@ -26,13 +26,16 @@
 #include <vector>
 #include <string>
 
+class MTSurveyData;
+
 class MapPlot
 {
 public:
   explicit MapPlot(QCustomPlot *plot);
 
   void set_data(const std::vector<std::array<double, 3>> &locations,
-                const std::vector<std::string> &names);
+                const MTSurveyData &survey);
+  void set_markers(const MTSurveyData &survey);
   const auto &locations() const { return m_locations; }
   void set_selected_points(const std::vector<std::array<double, 3>> &locations);
   void set_station_names_visible(bool on);
@@ -43,8 +46,12 @@ private:
   void update_station_labels();
 
   QCustomPlot *m_plot;
+  const QSize m_iconSize;
   std::vector<std::array<double, 3>> m_locations;
   std::vector<std::string> m_names;
+  std::vector<unsigned> m_pointIndices;
+  QList<QCPGraph *> m_markerGraphs;
+  int m_labelOffset = 6;
   std::vector<QCPItemText*> m_stationLabels;
   bool m_stationNamesVisible = false;
   bool m_utm = false;
