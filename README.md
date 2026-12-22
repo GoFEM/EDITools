@@ -15,6 +15,7 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 - [Review transfer functions](docs/getting-started.md#transfer-function-view) alongside a sortable station table and a shared map. Open named analysis tabs and adjust the active view from the [ribbon](docs/getting-started.md#command-ribbon). Press **Ctrl+K** to find a command or setting.
 - [Edit and mask data](docs/editing.md) with paired XY/XX and YX/YY edits, optional impedance and phase-tensor links, automatic previews and undo.
 - [Review mask findings](docs/editing.md#mask-diagnostics) on the original measurements and trace each proposed edit to the current period grid.
+- [Check causality and minimum phase](docs/analysis.md#causality-and-dispersion) on the original periods. Overlay components, inspect provisional band-edge estimates and review discrepancies across stations.
 - [Review errors by period](docs/editing.md#error-floors-and-large-errors) and preview how a minimum or an optional upper cutoff affects impedance and tipper uncertainties.
 - [Compare responses](docs/analysis.md), inspect neighbouring stations and review RMS residuals.
 - [Map phase tensors and induction arrows](docs/maps.md) over geographic layers or downloaded terrain.
@@ -25,10 +26,12 @@ Data reference: Peacock, J., & Gasperikova, E. (2020), [Magnetotelluric Data fro
 
 ## Portable packages
 
-**Project compatibility** — EDITools v1.3 opens projects from Windows x64 and
-Linux x86-64. It saves format 11, shared with v1.1 through v1.2.1. Older releases
-drop station markers and the optional EDI missing-value declaration when saving. Keep a copy of
-your original `.mtd` files if you still use v1.0, which cannot open format 11.
+**Project compatibility** — EDITools v1.4 opens projects from Windows x64 and
+Linux x86-64. It saves format 11, shared with v1.1 through v1.3. Earlier
+releases lack Causality tabs and the new multi-component comparison settings.
+Saving in v1.1 through v1.2.1 also drops station markers and the optional EDI
+missing-value declaration. Keep a copy of the original `.mtd` files if you
+still use v1.0, which cannot open format 11.
 
 Extract the entire package before starting `EDITools` on Linux or `EDITools.exe`
 on Windows. No compiler, Python or separate Qt installation is needed. Linux
@@ -74,7 +77,7 @@ See the [development guide](docs/development.md) for the repository layout, view
 lifecycle, shared map and ribbon ownership, saved-state conventions, and checks.
 
 For pinned environments, checksums and distribution instructions, see
-[Rebuilding v1.3](docs/development.md#rebuilding-v13) and
+[Rebuilding v1.4](docs/development.md#rebuilding-v14) and
 [Building portable packages](docs/development.md#building-portable-packages).
 
 ## Contributing

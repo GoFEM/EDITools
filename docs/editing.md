@@ -231,6 +231,26 @@ spanning at least half a decade. A mask or a period ratio above **Gap ratio**
 (initially 2.09) breaks the interval. Overlapping windows are merged.
 Neither shape matches nor sustained Rho+ discrepancies add automatic votes.
 
+**Causality** offers two optional checks under **Native (v2)**. Select
+**Real → imaginary** for XY, −YX and tippers, or **ρ → phase** for the
+off-diagonal impedances. Both can run together. In **Detailed review**,
+choose selected sites, all enabled sites or the current station and click
+**Analyze**. **Check edges** adds provisional comparisons through each
+band's endpoints. The summary counts them separately. Consecutive flags
+within a band form one finding, with separate groups for interior and
+edge flags. Select a finding
+and click **Inspect causality** to compare the original curves at the
+largest discrepancy using the same settings. Check other components
+above the plots to compare them at that period. The standalone
+[Causality tab](analysis.md#causality-and-dispersion) also checks XX and YY.
+
+The checks use **Max ratio** from **Mask settings** and the original error
+cutoff from **Source checks**. **Review σ** and **Edge (decades)** control
+the residual threshold and required coverage on each side. Both checks
+start off. Enabling them adds no votes, evidence or automatic selections.
+Inspect nearby periods before deciding on any individual mask. Other
+enabled checks can still nominate the same points independently.
+
 **Tipper errors → Review only** keeps the absolute uncertainty for residual
 normalization and the audit. Above-limit errors add no votes or score bonuses.
 For example, Aggressive multiplies 0.05 by 0.75. Its effective limit of 0.0375
@@ -298,9 +318,8 @@ unusable samples and excessive period gaps interrupt local checks. Analysis
 never rewrites data, errors or error floors.
 
 Real spatial or multidimensional structure can disagree with the models.
-Amplitude–phase dispersion relations require assumptions beyond causality,
-as discussed in this [dispersion-relation study](https://link.springer.com/article/10.1186/s40623-020-01273-4).
-Auto mask does not implement a general 3-D Kramers–Kronig validity test.
+In particular, the amplitude–phase relation assumes minimum phase.
+Treat dispersion findings as prompts for review, even when both checks agree.
 
 ### Reviewing and applying edits
 
@@ -313,7 +332,9 @@ band support, confidence, reasons and manual choices without source paths.
 The audit also lists policy, matched reference coverage, finding codes,
 native and current frequencies, original and effective errors and the
 exact direct and associated edits. Lines beginning with `#` contain
-settings and grouped evidence. A vertical bar separates multiple values
+settings and grouped evidence. When causality checks are enabled,
+`# dispersion,` rows record the original periods, test status, observations,
+predictions, errors, allowances and review limits. A vertical bar separates multiple values
 in a field. Shared PT targets count once in the plan.
 
 **Pair diagonals** adds Zxx for checked Zxy points and Zyy for Zyx.

@@ -167,7 +167,8 @@ void AutoMaskWorkflow::analyseCurrent() {
     }
     present(outcome.result);
     // Bound the cache by assessed samples, not station count.
-    const auto cost = std::max<qsizetype>(1, outcome.result.points.size());
+    auto cost = std::max<qsizetype>(1, outcome.result.points.size());
+    for(const auto &scan : outcome.result.dispersion) cost += scan.result.samples.size();
     previews.insert(key, new AutoMask::Result(std::move(outcome.result)), cost);
   });
 }
@@ -200,6 +201,12 @@ void AutoMaskWorkflow::present(const AutoMask::Result &result) {
     reasons << tr("Open Detailed review for Rho+ flags without another check or across consecutive periods. These flags add no votes.");
   }
   if(lowPrecision) message += tr(" · %1 low precision").arg(lowPrecision);
+  if(!result.dispersion.empty()) {
+    reasons << AutoMaskDisplay::dispersionText(result);
+    if(std::none_of(result.dispersion.begin(), result.dispersion.end(),
+                    [](const auto &scan) { return scan.result.tested || scan.result.edgeEstimates; }))
+      message += tr(" · Causality unavailable");
+  }
   status->setText(message);
   if(!pending.empty()) reasons.prepend(AutoMaskDisplay::planText(pending));
   status->setToolTip(reasons.isEmpty() ? tr("No candidates with the enabled checks. Open Detailed review for scores and reasons.") : reasons.join('\n'));

@@ -61,7 +61,7 @@ struct AutoMaskReview::Impl {
   QWidget *groups;
   QTableWidget *findings;
   QLabel *evidence;
-  QPushButton *keepOther, *keep, *bands, *allPoints, *polarity, *source;
+  QPushButton *keepOther, *keep, *bands, *allPoints, *polarity, *source, *dispersion;
   int active = -1;
 
   void updateGroups() {
@@ -90,6 +90,8 @@ struct AutoMaskReview::Impl {
       return other.station == f->station && other.component == f->component && other.scope == AutoMask::Scope::Band;
     }));
     polarity->setVisible(f && f->action == AutoMask::Action::InspectPolarity && owner->receivers(SIGNAL(inspectPolarity(QString,QString))));
+    dispersion->setVisible(f && f->action == AutoMask::Action::InspectDispersion &&
+                           owner->receivers(SIGNAL(inspectDispersion(QString,int,bool,double))));
     allPoints->setEnabled(f);
     if(f) {
       focusedStation = QString::fromStdString(f->station);
@@ -218,6 +220,7 @@ struct AutoMaskReview::Impl {
     keep = button("autoMaskKeep", tr("Keep"));
     keep->setToolTip(tr("Uncheck every current measurement in this finding, including any overlapping selections."));
     polarity = button("autoMaskInspectPolarity", tr("Inspect polarity"));
+    dispersion = button("autoMaskInspectDispersion", tr("Inspect causality"));
     allPoints = button("autoMaskAllPoints", tr("All findings"));
     actions->addStretch();
     layout->addWidget(groups);
@@ -248,6 +251,12 @@ struct AutoMaskReview::Impl {
     });
     QObject::connect(polarity, &QPushButton::clicked, owner, [this] {
       if(active >= 0 && current()) emit owner->inspectPolarity(focusedStation, evidence->text());
+    });
+    QObject::connect(dispersion, &QPushButton::clicked, owner, [this] {
+      if(active < 0 || !current()) return;
+      const auto &f = result.findings.at(active);
+      emit owner->inspectDispersion(QString::fromStdString(f.station), int(f.component),
+                                    f.code == "DISPERSION_PHASE", f.peakHz);
     });
   }
   bool followCurrent = false;
@@ -313,13 +322,17 @@ struct AutoMaskReview::Impl {
       .arg(chosen).arg(result.points.size()).arg(total).arg(high).arg(suspicious).arg(geological));
     if(lowPrecision) summary->setText(summary->text() + tr(" · %1 low precision").arg(lowPrecision));
     summary->setText(summary->text() + "\n" + AutoMaskDisplay::planText(edits));
+    if(!result.dispersion.empty()) summary->setText(summary->text() + "\n" + AutoMaskDisplay::dispersionText(result));
     if(used.references && used.references->edi && !result.coverage.empty()) {
       unsigned matched = 0, measured = 0;
       for(const auto &c : result.coverage) { matched += c.matched; measured += c.measured; }
       summary->setText(summary->text() + tr("\nMain EDI · %1/%2 native values matched").arg(matched).arg(measured));
     }
     if(result.disabled) summary->setText(summary->text() + QObject::tr(" · %1 disabled sites skipped").arg(result.disabled));
-    if(unsigned(std::count(used.criteria.begin(), used.criteria.end(), true)) < used.minimumFlags)
+    const auto voters = unsigned(std::count(used.criteria.begin(), used.criteria.end(), true));
+    if(!voters && !result.dispersion.empty())
+      summary->setText(summary->text() + tr("\nCausality checks are for review only. They never select masks."));
+    else if(voters < used.minimumFlags)
       summary->setText(summary->text() + QObject::tr("\nFewer checks are enabled than required by Min flags. Only manual selections can be applied."));
   };
   populate = [this] {
@@ -336,7 +349,8 @@ struct AutoMaskReview::Impl {
         if(f.action == AutoMask::Action::InspectPolarity) {
           if(point.component != f.component || point.station != f.station) continue;
         } else if(!std::binary_search(f.currentPointIndices.begin(), f.currentPointIndices.end(), i)) continue;
-      } else if(flaggedOnly->isChecked() && !checked[i] && point.confidence == AutoMask::Confidence::None) continue;
+      } else if(flaggedOnly->isChecked() && !checked[i] && !point.dispersionReview &&
+                point.confidence == AutoMask::Confidence::None) continue;
       const int row = table->rowCount(); table->insertRow(row);
       auto *use = new QTableWidgetItem; use->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
       use->setCheckState(checked[i] ? Qt::Checked : Qt::Unchecked); use->setData(Qt::UserRole, i); table->setItem(row, 0, use);
@@ -345,14 +359,15 @@ struct AutoMaskReview::Impl {
       table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(point.station)));
       table->setItem(row, 2, new QTableWidgetItem(AutoMask::componentName(point.component)));
       table->setItem(row, 3, new QTableWidgetItem(QString::number(1./point.frequency, 'g', 8)));
-      const auto label = active >= 0 && point.confidence == AutoMask::Confidence::None ?
+      const auto label = (active >= 0 || point.dispersionReview) && point.confidence == AutoMask::Confidence::None ?
         tr("Review") : QString::fromUtf8(AutoMask::confidenceName(point.confidence));
       auto *confidence = new QTableWidgetItem(QObject::tr("%1 · %2").arg(label).arg(point.evidence));
-      const auto hint = QString::fromStdString(point.reason) + "\n" + AutoMaskDisplay::sourceText(point);
+      auto hint = QString::fromStdString(point.reason) + "\n" + AutoMaskDisplay::sourceText(point);
+      if(point.dispersionReview) hint += tr("\nDispersion mismatch on a contributing measurement. Review nearby periods. No vote.");
       confidence->setToolTip(hint.trimmed());
       table->item(row, 3)->setToolTip(tr("%1 s · %2 Hz\n%3").arg(1./point.frequency, 0, 'g', 17)
                                       .arg(point.frequency, 0, 'g', 17).arg(hint.trimmed()));
-      if(point.confidence != AutoMask::Confidence::None) {
+      if(point.confidence != AutoMask::Confidence::None || point.dispersionReview) {
         confidence->setBackground(QColor(point.candidate ? "#fee2e2" : "#fef3c7"));
         confidence->setForeground(QColor("#111827"));
       }
@@ -390,7 +405,8 @@ struct AutoMaskReview::Impl {
   enableSettings = [this] {
     const auto o = settings->options();
     analyse->setEnabled(std::any_of(o.criteria.begin(), o.criteria.end(), [](bool v) { return v; }) ||
-      (o.policy == AutoMask::Policy::Native && (o.sourceErrors || o.shapes || o.polarity)));
+      (o.policy == AutoMask::Policy::Native && (o.sourceErrors || o.shapes || o.polarity ||
+        o.realImaginary || (o.amplitudePhase && (o.components[0] || o.components[1])))));
   };
   QObject::connect(settings, &AutoMaskSettings::changed, owner, invalidate);
   enableSettings();
@@ -439,7 +455,8 @@ struct AutoMaskReview::Impl {
       delete plots;
       plots = replacement;
       plots->show();
-      showGroups(followCurrent); plan(); exportAudit->setEnabled(!result.points.empty() || !result.findings.empty());
+      showGroups(followCurrent); plan();
+      exportAudit->setEnabled(!result.points.empty() || !result.findings.empty() || !result.dispersion.empty());
     }, progress);
   });
   QObject::connect(exportAudit, &QPushButton::clicked, owner, [this] {

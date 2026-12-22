@@ -2,6 +2,7 @@
 #include "ui/masking/AutoMaskDialog.h"
 #include "ui/masking/AutoMaskWorkflow.h"
 #include "ui/analysis/FitStatisticsWindow.h"
+#include "ui/analysis/CausalityWindow.h"
 #include "ui/analysis/ImpedanceAnalysisWindows.h"
 #include "ui/analysis/PeriodLayoutWindow.h"
 #include "ui/analysis/PeriodMapWindow.h"
@@ -37,7 +38,7 @@ const WorkspaceKind kinds[]{
     {"fit", QT_TR_NOOP("Fit statistics")},       {"comparison", QT_TR_NOOP("Station comparison")},
     {"validity", QT_TR_NOOP("Rho+ validity")},   {"average", QT_TR_NOOP("Survey average")},
     {"polarity", QT_TR_NOOP("Polarity review")}, {"periods", QT_TR_NOOP("Period layout")},
-    {"automask", QT_TR_NOOP("Auto-mask review")}};
+    {"causality", QT_TR_NOOP("Causality")},       {"automask", QT_TR_NOOP("Auto-mask review")}};
 } // namespace
 
 WorkspaceController::WorkspaceController(MainWindow &window) : host(window), ui(window.ui) {
@@ -169,6 +170,8 @@ WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
   }
   if (type == "average")
     return new SurveyAverageWindow(&host);
+  if (type == "causality")
+    return new CausalityWindow(&host, host.autoMaskWorkflow->currentOptions().dispersionOptions());
   if (type == "polarity")
     return new PolarityWindow(&host, host.session.history, changed);
   if (type == "periods")
@@ -189,6 +192,13 @@ WorkspaceView *WorkspaceController::createWorkspaceView(const QString &type) {
       host.navigator->select(name);
       if(auto *view = dynamic_cast<PolarityWindow *>(openWorkspace("polarity")))
         view->showEvidence(name, evidence);
+    });
+    connect(review, &AutoMaskReview::inspectDispersion, this,
+            [this, review](const QString &name, int component, bool phase, double frequency) {
+      const auto options = review->options().dispersionOptions();
+      host.navigator->select(name);
+      if(auto *view = dynamic_cast<CausalityWindow *>(openWorkspace("causality")))
+        view->inspect(name, RealDataType(component), phase, frequency, options);
     });
     connect(review, &AutoMaskReview::openSource, this, [this, review](std::shared_ptr<MTSurveyData> data) {
       if(!host.session.survey || !host.session.survey->resampling_source()) return;

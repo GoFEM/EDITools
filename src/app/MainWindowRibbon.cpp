@@ -60,6 +60,7 @@ void MainWindow::setupRibbon()
       {tr("Compare stations"), {command("actionCompare_stations", tr("Neighbours"), "people-community", true),
                                 command("actionSurvey_averages", tr("Survey averages"), "math-symbols", true)}},
       {tr("Quality checks"), {command("actionImpedance_validity", tr("Rho+ validity"), "data-line", true),
+                              command("actionCausality", tr("Causality"), "causality", true),
                               command("actionPolarity_review", tr("Polarity"), "arrow-swap", true)}},
       {tr("Responses"), {command("actionFit_statistics", tr("Fit statistics / RMS"), "data-histogram", true)}}
     }, "Analysis"},

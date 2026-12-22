@@ -4,6 +4,7 @@
 #include "core/SurveyCoordinates.h"
 #include "ui/maps/SharedMapInteraction.h"
 #include "qcustomplot.h"
+#include <array>
 #include <memory>
 #include <vector>
 class MTSurveyData;
@@ -14,6 +15,7 @@ class QCheckBox;
 class QLabel;
 class QCustomPlot;
 class MapBackground;
+class ComponentChecks;
 namespace StationSelection { class Label; }
 class StationComparisonWindow : public WorkspaceView {
 public:
@@ -26,10 +28,9 @@ public:
 
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }
-  void populateComponents(int familyIndex);
   void rebuild();
   void selectNearest();
-  void draw();
+  void draw(bool keepPeriods = false);
   void projectSites(const SurveyCoordinates &coordinates);
   void updateSharedMap();
   void highlightStation();
@@ -41,7 +42,8 @@ private:
   SharedMapInteraction sharedInteraction;
   QPoint sharedPress;
   std::shared_ptr<MTSurveyData> survey;
-  QComboBox *family, *component;
+  QComboBox *family;
+  std::array<ComponentChecks *, 3> components;
   QSpinBox *count;
   QListWidget *stations;
   QCheckBox *errors;

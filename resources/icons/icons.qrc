@@ -42,6 +42,7 @@
     <file>tools/close.svg</file>
     <file>tools/navigator.svg</file>
     <file>tools/markers.svg</file>
+    <file>tools/causality.svg</file>
     <file>tools/profile.svg</file>
   </qresource>
 </RCC>

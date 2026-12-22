@@ -27,6 +27,7 @@ public:
   void restoreViewState(const QJsonObject &state) override;
 signals:
   void inspectPolarity(const QString &name, const QString &evidence);
+  void inspectDispersion(const QString &name, int component, bool phase, double frequency);
   void openSource(std::shared_ptr<MTSurveyData> source);
 private:
   void refreshData(const std::shared_ptr<MTSurveyData> &survey, const Responses &) override { setData(survey); }

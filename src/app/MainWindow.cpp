@@ -209,6 +209,10 @@ MainWindow::MainWindow(QWidget *parent) :
   compare->setObjectName("actionCompare_stations");
   connect(compare, &QAction::triggered, this, [this] { workspace->openWorkspace("comparison"); });
   auto *validityAction = ui->menuData->addAction(tr("Impedance validity / Rho+…"));
+  auto *causality = ui->menuData->addAction(tr("Causality / dispersion…"));
+  causality->setObjectName("actionCausality");
+  causality->setToolTip(tr("Compare measured and predicted imaginary parts or use apparent resistivity to check phase. Review original periods without changing data or masks."));
+  connect(causality, &QAction::triggered, this, [this] { workspace->openWorkspace("causality"); });
   auto *polarityAction = ui->menuData->addAction(tr("Polarity review…"));
   polarityAction->setObjectName("actionPolarity_review");
   polarityAction->setToolTip(tr("Review likely polarity reversals against neighbouring stations, preview channel corrections and apply with Undo support."));

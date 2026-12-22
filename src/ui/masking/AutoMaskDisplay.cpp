@@ -1,5 +1,6 @@
 #include "ui/masking/AutoMaskDisplay.h"
 #include "core/AutoMaskSource.h"
+#include "ui/analysis/DispersionCsv.h"
 #include "qcustomplot.h"
 
 namespace AutoMaskDisplay {
@@ -55,6 +56,20 @@ QString planText(const Edits &edits) {
   return QObject::tr("%1 direct · %2 paired diagonals · %3 linked PT").arg(direct).arg(paired).arg(pt);
 }
 
+QString dispersionText(const Result &result) {
+  unsigned tested = 0, review = 0, edges = 0, edgeReview = 0;
+  for(const auto &scan : result.dispersion) {
+    tested += scan.result.tested;
+    review += scan.result.flagged;
+    edges += scan.result.edgeEstimates;
+    edgeReview += scan.result.edgeFlagged;
+  }
+  if(!tested && !edges) return QObject::tr("Causality · insufficient continuous coverage");
+  auto text = QObject::tr("Causality · %1 interior comparisons · %2 for review").arg(tested).arg(review);
+  if(edges) text += QObject::tr(" · %1 edge estimates · %2 for review").arg(edges).arg(edgeReview);
+  return text;
+}
+
 std::vector<Overlay> overlays(const Result &result) {
   std::vector<Overlay> out;
   for(const auto &f : result.findings) {
@@ -108,6 +123,15 @@ void writeAudit(QTextStream &out, const Result &result, const Options &used,
   auto quote = [](const std::string &s) { return '"' + QString::fromStdString(s).replace("\"", "\"\"") + '"'; };
   const auto joined = [](const QStringList &values) { return values.join('|'); };
   std::vector<QStringList> codes(result.points.size());
+  if(used.policy == Policy::Native && (used.realImaginary || used.amplitudePhase)) {
+    out << "# real_imaginary=" << used.realImaginary << ",amplitude_phase=" << used.amplitudePhase
+        << ",review_sigma=" << used.dispersionSigma << ",edge_decades=" << used.dispersionEdge
+        << ",check_edges=" << used.dispersionEdges << '\n';
+    DispersionCsv::header(out, DispersionCsv::Format::Audit);
+    for(const auto &scan : result.dispersion)
+      DispersionCsv::rows(out, QString::fromStdString(scan.station), scan.component, scan.relation,
+                          used.dispersionOptions(), scan.result, scan.fromSavedSource, DispersionCsv::Format::Audit);
+  }
   out << "# coverage,station,component,measured,extreme,replaced,edi_matches,delivery_count\n";
   for(const auto &c : result.coverage) {
     out << "# coverage," << quote(c.station) << ',' << componentName(c.component) << ','

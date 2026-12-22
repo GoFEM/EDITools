@@ -31,6 +31,8 @@ private:
   QComboBox *preset;
   QComboBox *policy, *tipperAction;
   QCheckBox *sourceErrors, *shapes, *bandFits, *tipperPeaks, *polarity;
+  QCheckBox *realImaginary, *amplitudePhase, *dispersionEdges;
+  QDoubleSpinBox *dispersionSigma, *dispersionEdge;
   QLineEdit *extremeError;
   QSpinBox *bandSamples;
   QDoubleSpinBox *bandGap, *bandSpan, *bandFraction, *bandSigma, *peakDifference, *peakSigma, *peakSpacing;

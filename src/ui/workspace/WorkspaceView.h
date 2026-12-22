@@ -78,6 +78,8 @@ signals:
   void centralMapChanged();
 
 protected:
+  // Persist controls placed alongside a plot in the same way as ribbon editors.
+  void registerEditor(QWidget *widget);
   virtual void refreshData(const std::shared_ptr<MTSurveyData> &, const Responses &) {}
   virtual bool hasDeferredPlots() const { return false; }
   void showEvent(QShowEvent *event) override;

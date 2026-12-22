@@ -1,4 +1,5 @@
 #include "ui/analysis/StationComparisonWindow.h"
+#include "ui/analysis/ComponentChecks.h"
 #include "ui/workspace/StationSelection.h"
 #include "core/MTSurveyData.h"
 #include "ui/maps/MapBackground.h"
@@ -14,7 +15,6 @@
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <cmath>
-#include <numeric>
 
 namespace {
 QColor stationColor(int index) {
@@ -66,10 +66,6 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   family->setObjectName("compareFamily");
   family->addItems({tr("Resistivity / phase"), tr("Tipper"), tr("Phase tensor")});
 
-  component = new QComboBox(this);
-  component->setObjectName("compareComponent");
-  populateComponents(family->currentIndex());
-
   errors = new QCheckBox(tr("Errors"), this);
   errors->setObjectName("compareErrors");
 
@@ -81,8 +77,8 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   stations = new QListWidget(left);
   stations->setObjectName("compareStations");
   leftLayout->addWidget(stations, 1);
-  stations->setToolTip(tr("Select a row to highlight its curves. One checkbox per station controls visibility. Colours identify stations. "
-                          "Distances are from the reference; phases retain the stored convention. Masked, "
+  stations->setToolTip(tr("Select a row to highlight its curves. Colours identify stations and symbols identify components. "
+                          "Distances are from the reference. Phases retain the stored convention. Masked, "
                           "missing and disabled samples are omitted without connecting across gaps."));
   if (!sharedMap) {
     map = new QCustomPlot(left);
@@ -97,6 +93,22 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   auto *right = new QWidget(splitter);
   auto *plots = new QVBoxLayout(right);
   plots->setContentsMargins(0, 0, 0, 0);
+  const QStringList prefixes{"compareZ", "compareT", "comparePT"};
+  for(int mode = 0; mode < int(components.size()); ++mode) {
+    auto *checks = components[mode] = new ComponentChecks(right, prefixes[mode], true);
+    plots->addWidget(checks);
+    if(mode == 1) {
+      registerEditor(checks->add(RealTzx, "zx", "Tzx", true));
+      registerEditor(checks->add(RealTzy, "zy", "Tzy", false));
+    } else {
+      registerEditor(checks->add(RealZxx, "xx", "XX", false));
+      registerEditor(checks->add(RealZxy, "xy", "XY", true));
+      registerEditor(checks->add(RealZyx, "yx", "YX", false));
+      registerEditor(checks->add(RealZyy, "yy", "YY", false));
+    }
+    checks->setVisible(mode == 0);
+    connect(checks, &ComponentChecks::changed, this, [this] { draw(true); });
+  }
   first = new QCustomPlot(right);
   first->setObjectName("compareFirstPlot");
   second = new QCustomPlot(right);
@@ -118,11 +130,7 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
   connect(stations, &QListWidget::itemChanged, this, [this] { draw(); });
   connect(stations, &QListWidget::currentItemChanged, this, [this] { highlightStation(); });
   connect(errors, &QCheckBox::toggled, this, [this] { draw(); });
-  connect(component, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { draw(); });
-  connect(family, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
-    populateComponents(index);
-    draw();
-  });
+  connect(family, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { draw(); });
   if (map) connect(map, &QCustomPlot::plottableClick, this, [this](QCPAbstractPlottable *plot, int, QMouseEvent *) {
     for (int i = 0; i < stations->count(); ++i)
       if (stations->item(i)->data(Qt::UserRole).toString() == plot->name()) {
@@ -153,24 +161,19 @@ StationComparisonWindow::StationComparisonWindow(QWidget *parent, QCustomPlot *s
     });
   }
   addToolGroup(tr("Comparison tools"), tr("Stations"), {{tr("Reference"), referenceLabel}, {tr("Neighbours"), count}, nearest});
-  addToolGroup(tr("Comparison tools"), tr("Curves"), {family, component, errors});
+  addToolGroup(tr("Comparison tools"), tr("Curves"), {family, errors});
+  family->setMinimumContentsLength(18);
   setStateRefresh([this] { rebuild(); });
 }
 StationComparisonWindow::~StationComparisonWindow() {
   setSharedMapActive(false, sharedCoordinates); delete overlay.data();
 }
-void StationComparisonWindow::populateComponents(int familyIndex) {
-  const QSignalBlocker block(component);
-  component->clear();
-  component->addItems(familyIndex == 1 ? QStringList{"X", "Y"} : QStringList{"XX", "XY", "YX", "YY"});
-  component->setCurrentIndex(familyIndex == 1 ? 0 : 1);
-}
 void StationComparisonWindow::restoreViewState(const QJsonObject &state) {
-  // The generic restore blocks editor signals, so it needs the saved family's choices first.
-  const auto saved = state.value("controls").toObject().value(family->objectName()).toObject();
-  const int index = family->findText(saved.value("text").toString());
-  if (index >= 0 && index != family->currentIndex())
-    populateComponents(index);
+  const auto saved = state["controls"].toObject();
+  const int mode = family->findText(saved[family->objectName()].toObject()["text"].toString());
+  const int old = saved["compareComponent"].toObject()["index"].toInt(-1);
+  if(mode >= 0 && mode < int(components.size()) && old >= 0 && old < int(components[mode]->choices().size()))
+    components[mode]->selectOnly(components[mode]->choices()[old].type);
   WorkspaceView::restoreViewState(state);
 }
 void StationComparisonWindow::setSharedMapActive(bool active, const SurveyCoordinates &coordinates) {
@@ -284,9 +287,14 @@ void StationComparisonWindow::highlightStation() {
     for(int i = 0; i < plot->graphCount(); ++i) {
       auto *graph = plot->graph(i);
       const bool highlighted = graph->name() == selected;
-      const auto color = graph->pen().color();
-      graph->setPen(QPen(color, highlighted ? 3. : 1.2));
-      graph->setScatterStyle(QCPScatterStyle(highlighted ? QCPScatterStyle::ssDisc : QCPScatterStyle::ssCircle, highlighted ? 7. : 4.));
+      auto pen = graph->pen();
+      pen.setWidthF(highlighted ? 3. : 1.2);
+      graph->setPen(pen);
+      auto symbol = graph->scatterStyle();
+      symbol.setSize(highlighted ? 7. : 5.);
+      symbol.setPen(QPen(pen.color(), highlighted ? 1.8 : 1.2));
+      symbol.setBrush(highlighted ? QBrush(pen.color()) : Qt::NoBrush);
+      graph->setScatterStyle(symbol);
       graph->setLayer(highlighted ? "comparisonHighlight" : "main");
     }
     plot->replot(QCustomPlot::rpQueuedReplot);
@@ -313,8 +321,13 @@ void StationComparisonWindow::selectNearest() {
   }
   draw();
 }
-void StationComparisonWindow::draw() {
+void StationComparisonWindow::draw(bool keepPeriods) {
   const QSignalBlocker block(stations);
+  const int mode = family->currentIndex();
+  if(mode < 0 || mode >= int(components.size())) return;
+  for(int i = 0; i < int(components.size()); ++i) components[i]->setVisible(i == mode);
+  const auto firstRange = first->xAxis->range(), secondRange = second->xAxis->range();
+  keepPeriods &= first->graphCount() > 0;
   if (map) map->clearPlottables();
   for (auto *plot : {first, second})
     plot->clearPlottables();
@@ -326,16 +339,10 @@ void StationComparisonWindow::draw() {
     updateSharedMap();
     return;
   }
-  const int mode = family->currentIndex(), c = std::max(0, component->currentIndex());
   const RealDataType rho[]{RhoZxx, RhoZxy, RhoZyx, RhoZyy}, phase[]{PhsZxx, PhsZxy, PhsZyx, PhsZyy},
       pt[]{PTxx, PTxy, PTyx, PTyy};
   const RealDataType tipReal[]{RealTzx, RealTzy}, tipImag[]{ImagTzx, ImagTzy};
-  const std::array<RealDataType, 2> types{{mode == 0   ? rho[c]
-                                           : mode == 1 ? tipReal[c]
-                                                       : pt[c],
-                                           mode == 0   ? phase[c]
-                                           : mode == 1 ? tipImag[c]
-                                                       : pt[c]}};
+  const auto &choices = components[mode]->choices();
   first->yAxis->setScaleType(mode == 0 ? QCPAxis::stLogarithmic : QCPAxis::stLinear);
   first->yAxis->setTicker(mode == 0 ? QSharedPointer<QCPAxisTicker>(new QCPAxisTickerLog)
                                     : QSharedPointer<QCPAxisTicker>(new QCPAxisTicker));
@@ -383,41 +390,41 @@ void StationComparisonWindow::draw() {
     if (!on)
       continue;
     ++visible;
-    for (int axis = 0; axis < (mode == 2 ? 1 : 2); ++axis) {
-      auto *plot = axis ? second : first;
-      auto *graph = plot->addGraph();
-      graph->setName(QString::fromStdString(name));
-      graph->setPen(QPen(color, 1.2));
-      graph->setScatterStyle(QCPScatterStyle(QCPScatterStyle::ssCircle, 4));
-      QVector<double> x, y, e;
-      for (unsigned f = 0; f < station.frequencies().size(); ++f) {
-        const double frequency = station.frequencies()[f];
-        if (!std::isfinite(frequency) || frequency <= 0.)
-          continue;
-        double value = NAN, error = NAN;
-        const bool valid =
-            station.scalar_value(types[axis], f, value, error) && !(mode == 0 && axis == 0 && value <= 0.);
-        x << 1. / frequency;
-        y << (valid ? value : NAN);
-        e << (valid && std::isfinite(error) && error >= 0. ? error : NAN);
-        samples += valid;
-      }
-      // QCP sorts graph points by period; error vectors must follow the same order.
-      std::vector<int> order(x.size());
-      std::iota(order.begin(), order.end(), 0);
-      std::sort(order.begin(), order.end(), [&](int a, int b) { return x[a] < x[b]; });
-      QVector<double> sx, sy, se;
-      for (int j : order) {
-        sx << x[j];
-        sy << y[j];
-        se << e[j];
-      }
-      graph->setData(sx, sy, true);
-      if (errors->isChecked()) {
-        auto *bars = new QCPErrorBars(plot->xAxis, plot->yAxis);
-        bars->setDataPlottable(graph);
-        bars->setData(se);
-        bars->setPen(QPen(color));
+    // All checked channels use this station's period order. Sort once so
+    // values, gaps and error bars stay aligned for every component.
+    const auto &hz = station.frequencies();
+    std::vector<unsigned> order;
+    for(unsigned f = 0; f < hz.size(); ++f)
+      if(std::isfinite(hz[f]) && hz[f] > 0.) order.push_back(f);
+    std::sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return hz[a] > hz[b]; });
+    QVector<double> periods;
+    for(auto f : order) periods << 1./hz[f];
+    for(unsigned c = 0; c < choices.size(); ++c) {
+      if(!choices[c].selected()) continue;
+      const auto style = ComponentChecks::styleFor(choices[c].type);
+      const RealDataType types[] = {mode == 0 ? rho[c] : mode == 1 ? tipReal[c] : pt[c],
+                                    mode == 0 ? phase[c] : mode == 1 ? tipImag[c] : pt[c]};
+      for(int axis = 0; axis < (mode == 2 ? 1 : 2); ++axis) {
+        auto *plot = axis ? second : first;
+        auto *graph = plot->addGraph();
+        graph->setName(label);
+        graph->setPen(QPen(color, 1.2, style.line));
+        graph->setScatterStyle(QCPScatterStyle(style.marker, 5.));
+        QVector<double> values, errorsAtPeriods;
+        for(auto f : order) {
+          double value = NAN, error = NAN;
+          const bool valid = station.scalar_value(types[axis], f, value, error) && !(mode == 0 && axis == 0 && value <= 0.);
+          values << (valid ? value : NAN);
+          errorsAtPeriods << (valid && std::isfinite(error) && error >= 0. ? error : NAN);
+          samples += valid;
+        }
+        graph->setData(periods, values, true);
+        if(errors->isChecked()) {
+          auto *bars = new QCPErrorBars(plot->xAxis, plot->yAxis);
+          bars->setDataPlottable(graph);
+          bars->setData(errorsAtPeriods);
+          bars->setPen(QPen(color));
+        }
       }
     }
   }
@@ -435,12 +442,15 @@ void StationComparisonWindow::draw() {
                              plot->yAxis->scaleType()==QCPAxis::stLogarithmic?10.:1.);
         plot->rescaleAxes();
       }
-      plot->xAxis->scaleRange(1.1);
+      if(keepPeriods && plot != map) plot->xAxis->setRange(plot == first ? firstRange : secondRange);
+      else plot->xAxis->scaleRange(1.1);
       plot->yAxis->scaleRange(1.1);
     }
     plot->replot();
   }
-  status->setText(tr("%1 checked stations · %2 visible scalar samples").arg(visible).arg(samples));
+  const auto shown = std::count_if(choices.begin(), choices.end(), [](const auto &item) { return item.selected(); });
+  status->setText(shown ? tr("%1 checked stations · %2 visible scalar samples").arg(visible).arg(samples)
+                        : tr("Select a component above the plots."));
   highlightStation();
   updateSharedMap();
 }

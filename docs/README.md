@@ -28,6 +28,7 @@
 - [Data fit analysis](analysis.md#data-fit-analysis)
 - [Neighbouring-station comparison](analysis.md#neighbouring-station-comparison)
 - [Impedance validity and rho+](analysis.md#impedance-validity-and-rho)
+- [Causality and dispersion](analysis.md#causality-and-dispersion)
 - [Survey impedance averages](analysis.md#survey-impedance-averages)
 - [Polarity review](analysis.md#polarity-review)
 

@@ -20,6 +20,8 @@ class SourceIndex {
 public:
   explicit SourceIndex(const MTSurveyData &survey) : survey(survey) {}
   const MTSurveyData &survey;
+  // Null for a broken chain. Do not treat interpolated points as observations.
+  const MTStationData *original(const std::string &name) const;
   const MTStationData &native(const std::string &name) const;
   using Parents = std::vector<std::vector<unsigned>>;
   Parents parents(const std::string &name, unsigned component) const;

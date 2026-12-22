@@ -97,6 +97,11 @@ std::vector<CommandRibbon::Page> WorkspaceView::toolPages() const {
   return result;
 }
 
+void WorkspaceView::registerEditor(QWidget *widget) {
+  if (!widget->objectName().isEmpty())
+    editors.push_back(widget);
+}
+
 void WorkspaceView::addToolGroup(const QString &page, const QString &title, const Tools &tools) {
   auto *group = new QWidget(this);
   group->hide();
@@ -130,8 +135,7 @@ void WorkspaceView::addToolGroup(const QString &page, const QString &title, cons
       combo->setMinimumContentsLength(10);
     }
     containers[widget] = unit;
-    if (!widget->objectName().isEmpty())
-      editors.push_back(widget);
+    registerEditor(widget);
     grid->addWidget(unit, position % 2, position / 2, Qt::AlignLeft);
     ++position;
   }

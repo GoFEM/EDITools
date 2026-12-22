@@ -15,6 +15,8 @@ add_library(editools_data STATIC
   core/AutoMaskPeriod.h
   core/Datum.cpp
   core/Datum.h
+  core/Dispersion.cpp
+  core/Dispersion.h
   core/EDIFileReader.cpp
   core/EDIFileReader.h
   core/EDIPeriodMerge.cpp
@@ -89,6 +91,14 @@ add_library(editools_ui STATIC
   ui/SurveyReport.cpp
   ui/SurveyReport.h
   ui/ToolTips.h
+  ui/analysis/CausalityPlot.cpp
+  ui/analysis/CausalityPlot.h
+  ui/analysis/CausalityWindow.cpp
+  ui/analysis/CausalityWindow.h
+  ui/analysis/ComponentChecks.cpp
+  ui/analysis/ComponentChecks.h
+  ui/analysis/DispersionCsv.cpp
+  ui/analysis/DispersionCsv.h
   ui/analysis/FitStatisticsWindow.cpp
   ui/analysis/FitStatisticsWindow.h
   ui/analysis/ImpedanceAnalysisWindows.cpp

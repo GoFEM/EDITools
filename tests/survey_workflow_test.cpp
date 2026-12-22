@@ -21,6 +21,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -338,7 +339,22 @@ void comparisonChecks(const std::shared_ptr<MTSurveyData> &survey) {
   check(list->item(1)->checkState() == Qt::Checked && plot->graphCount() == 2,
         "Map click did not toggle station curves");
   auto *family = control<QComboBox>(window, "compareFamily");
-  auto *component = control<QComboBox>(window, "compareComponent");
+  auto *xy = control<QCheckBox>(window, "compareZxy");
+  auto *yx = control<QCheckBox>(window, "compareZyx");
+  auto *tx = control<QCheckBox>(window, "compareTzx");
+  auto *ty = control<QCheckBox>(window, "compareTzy");
+  plot->xAxis->setRange(.2,2.);
+  yx->click();
+  check(plot->graphCount() == 4 && second->graphCount() == 4 && plot->xAxis->range() == QCPRange(.2,2.) &&
+        plot->graph(0)->pen().color() == plot->graph(1)->pen().color() &&
+        plot->graph(0)->pen().style() != plot->graph(1)->pen().style() &&
+        plot->graph(0)->scatterStyle().shape() != plot->graph(1)->scatterStyle().shape(),
+        "Component visibility lost colour, symbol, line style or zoom");
+  list->setCurrentRow(1);
+  check(plot->graph(2)->pen().widthF() > plot->graph(0)->pen().widthF() &&
+        plot->graph(3)->pen().widthF() > plot->graph(1)->pen().widthF() &&
+        plot->graph(2)->pen().style() != plot->graph(3)->pen().style(), "Incomplete multi-component highlight");
+  list->setCurrentRow(0);
   family->setCurrentIndex(1);
   check(plot->graph(0)->pen().widthF() > plot->graph(1)->pen().widthF(),
         "Changing curve family lost the neighbour highlight");
@@ -346,12 +362,26 @@ void comparisonChecks(const std::shared_ptr<MTSurveyData> &survey) {
         "Valid zero tipper omitted");
   control<QCheckBox>(window, "compareErrors")->setChecked(true);
   check(plot->plottableCount() == 4, "Comparison errors missing");
-  component->setCurrentText("Y");
+  ty->click();
+  check(plot->graphCount() == 4 && plot->plottableCount() == 8 && second->plottableCount() == 8,
+        "Tipper component toggles lost error bars");
+  tx->click();
   const auto tipper = window.saveViewState();
   family->setCurrentIndex(0);
+  check(xy->isChecked() && yx->isChecked() && plot->graphCount() == 4 && !ty->isVisible(),
+        "Family switch discarded impedance selection");
   window.restoreViewState(tipper);
-  check(family->currentIndex() == 1 && component->currentText() == "Y" && component->count() == 2,
+  check(family->currentIndex() == 1 && !tx->isChecked() && ty->isChecked() && ty->isVisible() && !xy->isVisible(),
         "Restoring Tipper Y selected the wrong comparison component");
+  family->setCurrentIndex(2);
+  control<QToolButton>(window, "comparePTAll")->click();
+  check(plot->graphCount() == 8 && !second->isVisible() && !second->graphCount(), "Phase tensor components unavailable");
+  control<QToolButton>(window, "comparePTNone")->click();
+  check(plot->graphCount() == 0 && list->item(1)->checkState() == Qt::Checked, "Component toggles changed stations");
+  const QJsonObject old{{"compareFamily",QJsonObject{{"text","Tipper"}}},
+                        {"compareComponent",QJsonObject{{"index",0},{"text","X"}}}};
+  window.restoreViewState({{"controls",old}});
+  check(family->currentIndex() == 1 && tx->isChecked() && !ty->isChecked(), "Lost previous Tipper X project");
   family->setCurrentIndex(0);
   const auto artifact = qEnvironmentVariable("EDITOOLS_TEST_ARTIFACT_DIR");
   if (!artifact.isEmpty())

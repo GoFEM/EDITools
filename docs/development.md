@@ -238,9 +238,115 @@ are isolated endpoint spikes. The local fits need periods on both sides.
 `auto_mask_test` also exercises circular phase, complex tippers, masked gaps,
 score and vote thresholds, manual overrides, mask links, cancellation and Undo.
 
-## Rebuilding v1.3
+### Finite-band dispersion checks
 
-Check out the `v1.3` tag. This release uses the same dependencies as v1.0 through v1.2.1,
+The [Causality tab](analysis.md#causality-and-dispersion) and Native mask
+review call the same Qt-independent function in `src/core/Dispersion.cpp`.
+[Jones (1980), §5.1.2](https://www.mtnet.info/papers/ClassicPapers/Jones_1980_ZGeophys.pdf)
+discusses testing the imaginary part of a geomagnetic response against
+its Hilbert transform prediction over a limited frequency range. The MT
+relations here follow [Zorin et al. (2020), Part I, equations 2–4](https://link.springer.com/article/10.1186/s40623-020-1133-4).
+[Part II](https://link.springer.com/article/10.1186/s40623-020-01273-4)
+describes physical cases where one or both relations fail.
+
+Use the $e^{+i\omega t}$ convention, with $\omega=2\pi f$ and impedance in
+ohms. Take $F=Z/\sqrt{i\omega\mu_0}$ for impedance and $F=T$ for a tipper
+component. Negate YX before either comparison. For DR-I the driving value
+$g$ is $\Re F$ and the observable is $\Im F$. For DR-II use
+$g=\ln|F|=\tfrac12\ln\rho_a$ and compare the predicted phase with the
+quadrant-preserving impedance phase. Skip DR-II near zero amplitude.
+
+With $x=\ln(\mathrm{period})$, define
+
+$$
+P(u)=\int_0^u \frac{\ln\coth(|v|/2)}{\pi}\,dv,\qquad
+w_{ij}=\frac{P(x_{j+1}-x_i)-P(x_j-x_i)}{x_{j+1}-x_j}.
+$$
+
+The prediction is $\sum_j w_{ij}(g_j-g_{j+1})$. Reversing the usual
+log-frequency axis accounts for the sign. Add $\pi/4$ for DR-II to undo
+the impedance rotation, then choose one polarity for the whole band
+by maximizing the sum of cosines of the interior phase residuals.
+Including edge estimates leaves this choice unchanged. For bands
+with only provisional estimates, use all the estimates for this choice.
+Wrap differences modulo $2\pi$ and convert angular outputs to degrees.
+An ideal half-space gives constant $F=\sqrt{\rho}$, zero imaginary
+prediction and 45° impedance phase for either off-diagonal after sign
+correction.
+
+This integrates a piecewise linear input on the actual log periods.
+The odd primitive uses an integrated log series near zero and an
+exponential series elsewhere. $P(\infty)=\pi/4$, so the fraction covered
+in a band $[x_0,x_n]$ is $2[P(x_n-x_i)-P(x_0-x_i)]/\pi$.
+At either endpoint one term vanishes, giving at most 50% coverage.
+Interior tests require two samples and the configured margin on each
+side. **Check edges** evaluates the remaining valid periods separately.
+If there is no interior, require five samples spanning at least one
+decade, enough for two half-decade trends. Each component keeps its
+own band boundaries and exclusions.
+
+The prediction extends $g$ flat beyond the endpoints. For comparison,
+let $m_L,m_R$ be the slopes from each endpoint to the first sample
+at least half a decade inside the band. Continuing these slopes changes
+the prediction in native units by
+$-m_L[\pi/4+P(x_0-x_i)]-m_R[\pi/4-P(x_n-x_i)]$.
+The CSV column `trend_prediction` includes this change, using the same
+polarity and angle convention. The review decision uses the flat
+prediction with two **heuristic** allowances for numerical sensitivity.
+
+- **Tails** multiply the omitted kernel integral on each side by twice
+  the absolute slope from the half-decade calculation. For edge estimates
+  only, also compute slopes over at least a quarter decade and use the
+  larger absolute slope at each end. This guards against a turn cancelling
+  in the longer secant. Add both contributions.
+- **Interpolation** estimates curvature from adjacent divided differences.
+  At each interval midpoint, use the mean of the two nodal curvatures
+  to estimate its quadratic departure from the straight line. Integrate
+  the two new segments and sum the absolute changes to the prediction,
+  scaled by 4/3 for second-order refinement.
+
+For each period, use first-order propagation from independent effective
+standard errors of the measured real and imaginary scalars. The residual
+derivative for scalar $a_j$ is
+$\delta_{ij}\partial_a y_i-(w_{ij}-w_{i,j-1})\partial_a g_j$,
+where $y_i$ denotes the observable and weights outside the band are zero.
+This keeps the same-period covariance introduced by rotation or taking a
+complex logarithm. Sum squared error-weighted derivatives, then take the
+square root. Cross-frequency correlations and scalar covariance in the
+original estimates are unavailable. A flag requires
+$|\Delta| > A_{\rm tail} + A_{\rm interpolation} + k\sigma_\Delta$.
+The allowances and the default $k=4$ have no calibrated false-positive
+probability. They are implementation choices separate from the published
+dispersion equations.
+
+Run `ctest -R "dispersion|causality|survey_workflow" --output-on-failure`
+for the analytical, endpoint, uncertainty, gap, resampling, component
+visibility, project restoration and audit checks.
+The synthetic all-pass example tests that a causal non-minimum-phase
+response can satisfy DR-I while failing DR-II.
+
+For a field check, load the 55 EDI files in the
+[Mountain Home archive by Peacock and Gasperikova (2020)](https://gdr.openei.org/submissions/1249)
+without resampling. Use both checks at all enabled sites with the four
+default components, a minimum of one decade on each side, a maximum
+period ratio of 3, a 4σ review threshold and the default original error
+limit. The archive used here had SHA-256
+`04fddfe78d68b6db2fdd659f99f40dd752cc9093d1c37f8fcd1499af735f0403`.
+
+| Floor applied to the original survey | Interior tests | Interior flags | Optional edge estimates | Edge flags |
+|---|---:|---:|---:|---:|
+| Reported errors | 9,987 | 1,761 | 6,551 | 428 |
+| 2% | 9,987 | 542 | 6,551 | 109 |
+| 5% | 9,987 | 225 | 6,551 | 37 |
+
+These are counts by station, component, relation and period. The two
+relations can flag the same measurement. The counts illustrate sensitivity
+to the uncertainty model. They do not measure error rates or establish
+which floor to use. The field files remain outside the test fixtures.
+
+## Rebuilding v1.4
+
+Check out the `v1.4` tag. This release uses the same dependencies as v1.0 through v1.3,
 including Qt 6.8.3, Boost 1.84.0, GDAL 3.10.2, PROJ 9.5.1, QCustomPlot 2.1.1
 and Eigen 5.0.0. These releases share the Conda environment files
 [linux-v1.0.txt](../packaging/linux-v1.0.txt) and
@@ -296,7 +402,7 @@ archive. Windows builds use `%SystemRoot%/System32` by default.
 For Windows DLL inspection from WSL, specify `--system /mnt/c/Windows/System32`.
 Pass `--map-data` the directory generated by `scripts/pack_natural_earth.py`;
 the packager verifies its checksums and includes its notice in `licenses.zip`.
-Set `--source-ref` to the matching public tag or commit (for example `v1.3`).
+Set `--source-ref` to the matching public tag or commit (for example `v1.4`).
 
 Runtime packages contain the app, required libraries and data, a short
 `README.txt`, and `licenses.zip`. The archive contains the application license,

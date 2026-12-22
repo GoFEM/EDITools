@@ -12,6 +12,7 @@ QString interval(const AutoMask::Finding &f);
 QString title(const AutoMask::Finding &f);
 QString sourceText(const AutoMask::Point &p);
 QString planText(const AutoMask::Edits &edits);
+QString dispersionText(const AutoMask::Result &result);
 struct Overlay {
   RealDataType component;
   double first, last; // seconds on the displayed grid

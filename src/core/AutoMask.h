@@ -1,4 +1,5 @@
 #pragma once
+#include "core/Dispersion.h"
 #include "core/ImpedanceAnalysis.h"
 #include <functional>
 #include <memory>
@@ -27,6 +28,12 @@ struct Options {
   double bandGapRatio = 2.09, bandDecades = .5, bandFraction = .70, bandSigma = 3.;
   unsigned bandSamples = 6;
   double peakDifference = .10, peakSigma = 4., peakSpacing = .20; // decades each side
+  bool realImaginary = false, amplitudePhase = false; // optional native review, never votes
+  bool dispersionEdges = false;
+  double dispersionSigma = 4., dispersionEdge = 1.;
+  Dispersion::Options dispersionOptions() const {
+    return {dispersionSigma, dispersionEdge, maximumGapRatio, extremeImpedanceError, dispersionEdges};
+  }
   std::shared_ptr<const ReferenceData> references;
 };
 enum class Preset { Conservative, Balanced, Aggressive, Custom };
@@ -67,9 +74,10 @@ struct Point {
   std::vector<SourceSample> sources;
   double scoredFrequency = NAN;
   bool targetVerified = true;
+  bool dispersionReview = false;
 };
 enum class Scope { Point, Band, Component };
-enum class Action { Review, Priority, SuggestMask, InspectPolarity, LowPrecision };
+enum class Action { Review, Priority, SuggestMask, InspectPolarity, LowPrecision, InspectDispersion };
 const char *scopeName(Scope scope);
 const char *actionName(Action action);
 struct Finding {
@@ -82,7 +90,10 @@ struct Finding {
   std::vector<std::size_t> currentPointIndices;
   unsigned support = 0, tested = 0;
   double metric = NAN, threshold = NAN;
-  bool selectable() const { return action != Action::InspectPolarity && !currentPointIndices.empty(); }
+  double peakHz = NAN;
+  bool selectable() const {
+    return action != Action::InspectPolarity && action != Action::InspectDispersion && !currentPointIndices.empty();
+  }
 };
 struct Coverage {
   std::string station;
@@ -90,12 +101,20 @@ struct Coverage {
   unsigned measured = 0, matched = 0, extreme = 0, replaced = 0;
   int delivered = -1;
 };
+struct DispersionScan {
+  std::string station;
+  RealDataType component;
+  Dispersion::Relation relation;
+  Dispersion::Result result;
+  bool fromSavedSource = false;
+};
 struct Result {
   std::vector<Point> points;
   unsigned disabled = 0;
   bool cancelled = false;
   std::vector<Finding> findings;
   std::vector<Coverage> coverage;
+  std::vector<DispersionScan> dispersion;
 };
 // All enabled survey stations can provide spatial references, even when they
 // are not targets. Missing criteria never count as votes. One pass, read-only.

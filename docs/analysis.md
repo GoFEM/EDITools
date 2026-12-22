@@ -6,6 +6,7 @@
 - [Scalar uncertainties](#scalar-uncertainties)
 - [Neighbouring-station comparison](#neighbouring-station-comparison)
 - [Impedance validity and rho+](#impedance-validity-and-rho)
+- [Causality and dispersion](#causality-and-dispersion)
 - [Survey impedance averages](#survey-impedance-averages)
 - [Polarity review](#polarity-review)
 
@@ -83,19 +84,24 @@ stored components with positive finite errors as a best estimate of coverage.
 **Analysis → Neighbours** uses the current station in the main station table as its
 reference and overlays its nearest enabled neighbours. Select another row in
 the main table to change the reference and choose its nearest neighbours.
-The ribbon shows the reference name; **Nearest** reapplies the neighbour count,
+The ribbon shows the reference name. **Nearest** reapplies the neighbour count,
 which specifies neighbours in addition to the reference.
 Distances use WGS84 geodesics and handle the date line.
 
-Each station has one visibility checkbox; clicking its marker on the shared
+Each station has one visibility checkbox. Clicking its marker on the shared
 map at the left toggles the same selection. Select a row in the comparison list
 to highlight its visible curves with thicker lines and larger filled markers,
 without changing the reference or plot zoom. Coloured neighbour markers appear
-only while that comparison tab is active; the tab has no duplicate map. Choose a component of resistivity/phase, tipper,
-or phase tensor. Colours identify stations, **Errors** shows their effective
-uncertainties, and phases retain their stored convention. Masked or missing
-samples remain gaps. Disabled stations are excluded; stations without locations
-can still be checked manually. This comparison does not change data or masks.
+only while that comparison tab is active.
+
+Choose **Resistivity / phase**, **Tipper** or **Phase tensor** in the ribbon.
+Use the checkboxes above the plots to overlay components. **All** and
+**None** change the components in this family only. Each family remembers
+its selection. Colours identify stations. Symbols and line styles identify
+components. **Errors** shows effective uncertainties. Phases retain their
+stored convention. Masked or missing samples remain gaps. Disabled stations
+are excluded. You can check stations without locations manually. This
+comparison leaves data and masks unchanged.
 
 ## Impedance validity and rho+
 
@@ -188,6 +194,114 @@ and Z/PT linking setting. Disabled stations and unavailable or unstable fits are
 skipped and counted in the summary. All fits finish before any masks change;
 **Cancel** leaves the survey unchanged. Each completed batch is one step in
 the shared history. Navigating stations preserves undo; other edits add their own steps. Automatic preview never applies additional masking passes.
+
+## Causality and dispersion
+
+Open **Analysis → Causality** and select a station in the main table.
+Use the checkboxes above the plots to show any combination of components.
+New tabs start with **XY** and **−YX**. **All** and **None** affect the
+components available for the current relation. The upper plot shows the
+input to the calculation. The lower plot compares measurements with a
+prediction calculated independently for each component. No fitted Earth
+model or comparison station is required.
+
+| Relation | Components | What to look for |
+|---|---|---|
+| **Real → imaginary** (DR-I) | XY, −YX, XX, YY, Tzx, Tzy | For impedance, compare the imaginary part of `F = Z / √(iωμ₀)` with its prediction from the real part of F. For each tipper, predict its imaginary part from its real part without normalization. |
+| **ρ → phase** (DR-II) | XY, −YX | Predict impedance phase from the variation of apparent resistivity with period. This also assumes minimum phase. One overall polarity is chosen per band. |
+
+Start with **Real → imaginary**. When impedance and tipper are both
+visible, read impedance on the left axis and tipper on the right.
+Switching to **ρ → phase** hides the other four components and preserves
+their selections for when you switch back. Each component has its own
+colour and symbol. The table groups visible components by period.
+Click a curve or table row to select its component and line up both plots.
+**Next flag** steps through **Review** and **Edge review** in the visible
+components. A discrepancy involves a neighbourhood. For example, an error
+in amplitude can shift the predicted phase most strongly at adjacent
+periods. Check the original estimates, uncertainties and nearby stations
+before editing. Use **Residuals** to see observed minus predicted together
+with the positive and negative review limits. **Fit axes** resets the zoom.
+Use **Project → Duplicate** to keep both relations open. Each tab starts
+with its own copy of the review settings. Changing them in Causality
+leaves the Auto mask settings unchanged.
+
+**Reading the numbers**
+
+- **Δ** is the signed residual. Angular differences wrap at ±180°.
+  **σ Δ** combines uncertainty in the observation and the prediction.
+  The error bars in the comparison plot show the observation error alone.
+- **Coverage** is the fraction of the dispersion kernel inside the band.
+  **Allowance** estimates sensitivity to missing frequencies beyond the
+  band and to curvature between samples. Hover over the row for each part.
+  These estimates cannot bound unknown structure outside the data.
+- **Excess σ** is the absolute residual left after subtracting the allowance,
+  clipped at zero and divided by **σ Δ**. A value above **Review σ**
+  (initially 4) triggers review. This is a screening threshold. The residuals
+  share input measurements and cannot be treated as independent tests.
+- **Export CSV…** includes the selected components, every listed period,
+  the source grid, the configured floor fraction and both effective scalar
+  errors. Scalar errors are in ohms for impedance and dimensionless for tippers.
+  The `check_edges` column records the setting. The `status` column
+  distinguishes `Tested` from `Edge estimate` even when both have a review flag.
+  Blank predictions and review fields mean the comparison was unavailable.
+  The tab is read-only. For many stations use
+  [Mask diagnostics → Causality](editing.md#mask-diagnostics).
+
+**Coverage and gaps**
+
+The calculation uses the saved original measurements before resampling.
+Later grid-only edits are excluded. A broken source history is reported as
+unavailable. On a native station, masks and current error floors apply.
+The calculation needs both real and imaginary values with positive finite
+standard errors. Masks, missing pairs, duplicate periods, invalid errors,
+declared EDI missing errors and extreme original impedance errors break a
+band. The default **Max error (Ω)** is `1e10`. The phase check also excludes
+amplitudes at or below three times the larger scalar error.
+
+A ratio above **Max ratio** (initially 3) between adjacent periods breaks
+the band. An interior test needs two measurements and at least **Edge
+(decades)** of support on **each** side within that band. The default is
+one decade, so checking 1 s requires continuous coverage from at least
+0.1 to 10 s. Grey points at **Band edge** still contribute to predictions
+inside the band. Reducing the guard increases sensitivity to unmeasured
+frequencies.
+
+**Check edges** adds provisional estimates in these margins, including
+the first and last valid measurements of each band. It starts off.
+Open coloured symbols identify these estimates. Filled symbols show
+interior comparisons and red rings indicate flags. A band without an
+interior can still supply edge estimates if it has at least five valid
+pairs spanning one decade. **Short band** means the band supports no
+comparison with the current settings.
+
+At either endpoint at least half the weight of the dispersion integral
+lies outside the measured band. The **Predicted** column assumes the
+input stays constant beyond each end. Select an edge row to see both
+predictions below the table. The calculation that continues the
+measured end slopes is also exported as
+`trend_prediction`. Both assumptions can miss real structure. Check
+**Coverage**, **Allowance** and nearby periods before acting on an
+**Edge review**. Turning on edge estimates leaves interior results unchanged.
+See [Zorin et al., Part I, Figures 3 and 4](https://link.springer.com/article/10.1186/s40623-020-1133-4)
+for how the unmeasured frequencies influence the prediction.
+
+The floor shown below the table applies to the measurements used for
+the calculation. Small reported errors can turn a modest residual into
+a large standardized discrepancy. Check the [error model](editing.md#error-floors-and-large-errors)
+when several nearby stations have similar discrepancies.
+
+**Interpreting the two checks**
+
+Agreement cannot establish that the data are correct. A constant static
+shift or a uniform sign reversal can pass both comparisons. A phase-only
+discrepancy can reflect a genuine non-minimum-phase response. Even the
+real–imaginary relation can fail for physical MT transfer functions, for
+example near strong lateral conductivity contrasts. Check the geology,
+processing and frequency coverage alongside each flag. See
+[Zorin et al., Part II](https://link.springer.com/article/10.1186/s40623-020-01273-4)
+for synthetic and field examples and the
+[numerical method](development.md#finite-band-dispersion-checks) for assumptions.
 
 ## Survey impedance averages
 

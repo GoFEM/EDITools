@@ -92,7 +92,12 @@ QJsonObject WorkspaceView::savePlotRanges(QWidget *content) {
       } else {
         for (auto *rect : plot->axisRects()) {
           const auto x = rect->axis(QCPAxis::atBottom)->range(), y = rect->axis(QCPAxis::atLeft)->range();
-          rects.append(QJsonArray{x.lower, x.upper, y.lower, y.upper});
+          QJsonArray ranges{x.lower, x.upper, y.lower, y.upper};
+          if (auto *right = rect->axis(QCPAxis::atRight); right && right->visible() && right->tickLabels()) {
+            ranges.append(right->range().lower);
+            ranges.append(right->range().upper);
+          }
+          rects.append(ranges);
         }
       }
       result[plot->objectName()] = rects;
@@ -105,7 +110,7 @@ void WorkspaceView::restorePlotRanges(QWidget *content, const QJsonObject &state
     const auto rects = state.value(plot->objectName()).toArray();
     for (int i = 0; i < rects.size() && i < plot->axisRectCount(); ++i) {
       const auto values = rects[i].toArray();
-      if (values.size() != 4)
+      if (values.size() != 4 && values.size() != 6)
         continue;
       if (auto *map = dynamic_cast<SurveyMapPlot *>(plot)) {
         if (state.contains("mapFrame") && state["mapFrame"].toArray() != mapFrame(content))
@@ -121,10 +126,11 @@ void WorkspaceView::restorePlotRanges(QWidget *content, const QJsonObject &state
         }
         continue;
       }
-      for (int j = 0; j < 2; ++j) {
+      const QCPAxis::AxisType sides[] = {QCPAxis::atBottom, QCPAxis::atLeft, QCPAxis::atRight};
+      for (int j = 0; j < values.size()/2; ++j) {
         const double lo = values[j * 2].toDouble(), hi = values[j * 2 + 1].toDouble();
-        auto *axis = plot->axisRect(i)->axis(j == 0 ? QCPAxis::atBottom : QCPAxis::atLeft);
-        if (std::isfinite(lo) && std::isfinite(hi) && lo < hi && QCPRange::validRange(lo, hi) &&
+        auto *axis = plot->axisRect(i)->axis(sides[j]);
+        if (axis && std::isfinite(lo) && std::isfinite(hi) && lo < hi && QCPRange::validRange(lo, hi) &&
             (axis->scaleType() != QCPAxis::stLogarithmic || lo > 0))
           axis->setRange(lo, hi);
       }
@@ -211,5 +217,8 @@ void WorkspaceView::restoreViewState(const QJsonObject &state) {
   for (auto *tab : findChildren<QTabWidget *>())
     if (tabs.contains(tab->objectName()))
       tab->setCurrentIndex(tabs.value(tab->objectName()).toInt());
-  restorePlotRanges(this, state.value("plots").toObject());
+  const auto ranges = state.value("plots").toObject();
+  restorePlotRanges(this, ranges);
+  if (hasDeferredPlots())
+    pendingPlotRanges = ranges;
 }

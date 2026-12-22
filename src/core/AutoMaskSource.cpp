@@ -150,10 +150,14 @@ std::vector<SourceIndex::Layer> SourceIndex::layers(const std::string &name) con
   return result;
 }
 
-const MTStationData &SourceIndex::native(const std::string &name) const {
+const MTStationData *SourceIndex::original(const std::string &name) const {
   const auto chain = layers(name);
-  if(chain.empty() || !chain.back().input) return survey.get_station_data(name);
-  return *chain.back().input;
+  return chain.empty() ? &survey.get_station_data(name) : chain.back().input;
+}
+
+const MTStationData &SourceIndex::native(const std::string &name) const {
+  if(auto *site = original(name)) return *site;
+  return survey.get_station_data(name);
 }
 
 SourceIndex::Parents SourceIndex::parents(const std::string &name, unsigned c) const {
@@ -338,7 +342,7 @@ void project(Result &result, const std::string &name, unsigned c, const Curve &n
   // One original spike may influence several display periods. Show it as
   // one selectable event, even when no band diagnostic covers the point.
   for(const auto &f : findings)
-    if(f.scope == Scope::Point && f.action != Action::LowPrecision)
+    if(f.scope == Scope::Point && f.action != Action::LowPrecision && f.action != Action::InspectDispersion)
       for(double hz : f.sourceHz) partlyNominated.erase(hz);
   for(const auto &s : native) if(partlyNominated.count(s.frequency)) {
     Finding f;
@@ -361,6 +365,8 @@ void project(Result &result, const std::string &name, unsigned c, const Curve &n
       auto &v = f.currentPointIndices;
       std::sort(v.begin(), v.end());
       v.erase(std::unique(v.begin(), v.end()), v.end());
+      if(f.action == Action::InspectDispersion)
+        for(auto i : v) result.points[i].dispersionReview = true;
       if(f.action == Action::SuggestMask && (v.empty() ||
           !std::all_of(v.begin(), v.end(), [&](std::size_t i) { return result.points[i].candidate; })))
         f.action = Action::Review;

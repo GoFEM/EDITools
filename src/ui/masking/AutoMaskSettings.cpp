@@ -112,7 +112,7 @@ AutoMaskSettings::AutoMaskSettings(const AutoMask::Options &options, WorkspaceVi
   gap = decimal("autoMaskGap", 1.01, 100., .1);
   view.addToolGroup(page, tr("Period checks"), {
     multiscale, empiricalScatter,
-    {tr("Max ratio"), gap, tr("A larger ratio between adjacent periods breaks a Rho+ run and separates high-error runs and blocks period, neighbour and noisy-band checks across the gap.")},
+    {tr("Max ratio"), gap, tr("A larger ratio between adjacent periods breaks a Rho+ run and separates high-error runs. It also blocks dispersion, period, neighbour and noisy-band checks across the gap.")},
     {tr("Rho+ grid"), density, tr("Rho+ intervals per decade. Error floors come from the main data and stay unchanged.")}});
 
   radius = decimal("autoMaskRadius", .01, 20000.);
@@ -170,6 +170,19 @@ AutoMaskSettings::AutoMaskSettings(const AutoMask::Options &options, WorkspaceVi
   view.addToolGroup(diagnostics, tr("Source checks"), {
     sourceErrors, {tr("Above (Ω)"), extremeError, tr("Absolute reported impedance standard error. Scientific notation is accepted. A declared EDI missing marker squared is also reported.")},
     polarity});
+
+  realImaginary = check("autoMaskRealImaginary", tr("Real → imaginary"),
+    tr("Compare the imaginary part of normalized impedance or tipper with the prediction from its real part. Native measurements only. Dispersion checks never vote or preselect masks."));
+  amplitudePhase = check("autoMaskAmplitudePhase", tr("ρ → phase"),
+    tr("Compare XY and −YX phase with the minimum-phase prediction from apparent resistivity. Valid multidimensional responses may disagree. Review only."));
+  dispersionEdges = check("autoMaskDispersionEdges", tr("Check edges"),
+    tr("Also estimate the ends of each continuous band, including the first and last periods. These provisional comparisons assume flat tails. At either endpoint at least half the kernel lies outside the band."));
+  dispersionSigma = decimal("autoMaskDispersionSigma", .1, 100., .5);
+  dispersionEdge = decimal("autoMaskDispersionEdge", .5, 3., .1);
+  view.addToolGroup(diagnostics, tr("Causality"), {
+    realImaginary, amplitudePhase, dispersionEdges,
+    {tr("Review σ"), dispersionSigma, tr("Review a mismatch beyond this many propagated standard errors plus the estimated bandwidth and sampling allowances. Neither check adds votes.")},
+    {tr("Edge (decades)"), dispersionEdge, tr("Minimum span on each side for an interior test. Check edges adds provisional estimates within these margins. Max ratio in Mask settings breaks the band at large gaps.")}});
 
   shapes = check("autoMaskShapes", tr("Curve shapes"), tr("Review smooth phase ramps, ramps with falling resistivity and possible near-field responses on original periods."));
   bandFits = check("autoMaskBandFits", tr("Fit Rho+ by band"), tr("Fit separate continuous bands. A sustained stable misfit is for review. Turning this off uses a joint fit for the point test."));
@@ -242,7 +255,12 @@ AutoMask::Options AutoMaskSettings::options() const {
   result.polarity = polarity->isChecked();
   result.bandFits = bandFits->isChecked();
   result.tipperPeaks = tipperPeaks->isChecked();
-  if(extremeError->hasAcceptableInput()) result.extremeImpedanceError = extremeError->text().toDouble();
+  result.realImaginary = realImaginary->isChecked();
+  result.amplitudePhase = amplitudePhase->isChecked();
+  result.dispersionEdges = dispersionEdges->isChecked();
+  result.dispersionSigma = dispersionSigma->value();
+  result.dispersionEdge = dispersionEdge->value();
+  if(extremeError->hasAcceptableInput()) result.extremeImpedanceError = QLocale::c().toDouble(extremeError->text());
   result.bandSamples = bandSamples->value();
   result.bandGapRatio = bandGap->value();
   result.bandDecades = bandSpan->value();
@@ -288,6 +306,11 @@ void AutoMaskSettings::setOptions(const AutoMask::Options &options) {
   polarity->setChecked(options.polarity);
   bandFits->setChecked(options.bandFits);
   tipperPeaks->setChecked(options.tipperPeaks);
+  realImaginary->setChecked(options.realImaginary);
+  amplitudePhase->setChecked(options.amplitudePhase);
+  dispersionEdges->setChecked(options.dispersionEdges);
+  dispersionSigma->setValue(options.dispersionSigma);
+  dispersionEdge->setValue(options.dispersionEdge);
   const auto compact = QString::number(options.extremeImpedanceError, 'g', 6);
   extremeError->setText(compact.toDouble() == options.extremeImpedanceError ?
                         compact : QString::number(options.extremeImpedanceError, 'g', 15));
@@ -314,12 +337,14 @@ void AutoMaskSettings::updateControls() {
   };
   const bool z = current.components[0] || current.components[1];
   const bool t = current.components[2] || current.components[3];
+  const bool native = current.policy == AutoMask::Policy::Native;
+  const bool dispersion = native && ((current.realImaginary && (z || t)) || (current.amplitudePhase && z));
   auto enabled = current.criteria;
   if (!z) enabled[0] = false;
   if (!z && !t) enabled.fill(false);
   for (unsigned k = 0; k < criteria.size(); ++k) show(thresholds[k], enabled[k]);
   show(density, enabled[0]);
-  show(gap, std::any_of(enabled.begin(), enabled.end(), [](bool on) { return on; }));
+  show(gap, dispersion || std::any_of(enabled.begin(), enabled.end(), [](bool on) { return on; }));
   show(multiscale, enabled[1]);
   show(empiricalScatter, enabled[1] || enabled[2]);
   show(radius, enabled[2]);
@@ -329,7 +354,6 @@ void AutoMaskSettings::updateControls() {
   for (auto *widget : {tipperDeparture, tipperAgreement}) show(widget, enabled[2] && t);
   for (auto *widget : {rhoError, phaseError}) show(widget, enabled[3] && z);
   show(tipperError, enabled[3] && t);
-  const bool native = current.policy == AutoMask::Policy::Native;
   show(tipperAction, native && enabled[3] && t);
   const auto limit = current.maximumTipperError * current.threshold[3];
   tipperLimit->setText(tr("%1 · %2").arg(limit, 0, 'g', 4)
@@ -338,7 +362,12 @@ void AutoMaskSettings::updateControls() {
   tipperLimit->setToolTip(tr("The effective tipper limit is the absolute error limit times the preset multiplier. Change its action in Mask diagnostics."));
   show(tipperLimit, enabled[3] && t);
   show(sourceErrors, native);
-  show(extremeError, native && current.sourceErrors && z);
+  show(extremeError, native && (current.sourceErrors || dispersion) && z);
+  show(realImaginary, native && (z || t));
+  show(amplitudePhase, native && z);
+  show(dispersionEdges, dispersion);
+  show(dispersionSigma, dispersion);
+  show(dispersionEdge, dispersion);
   show(polarity, native && z);
   show(shapes, native && z);
   show(bandFits, native && enabled[0]);

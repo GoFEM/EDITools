@@ -23,6 +23,7 @@ editools_add_test(utm_analysis_test utm_analysis editools_ui 30)
 editools_add_test(topography_test topography editools_ui 60)
 target_link_libraries(topography_test PRIVATE GDAL::GDAL)
 editools_add_test(impedance_analysis_test impedance_analysis editools_data 60)
+editools_add_test(dispersion_test dispersion editools_data 60)
 editools_add_test(impedance_analysis_dialog_test impedance_analysis_dialog editools_ui 60)
 editools_add_test(mt_spectra_test mt_spectra editools_data 60)
 target_compile_definitions(mt_spectra_test PRIVATE
@@ -41,7 +42,7 @@ editools_add_test(project_file_test project_file editools_ui 30 ui_test_main.cpp
 add_library(workflow_fixtures STATIC workflows/UiFixtures.cpp workflows/ReportFixtures.cpp)
 target_link_libraries(workflow_fixtures PUBLIC editools_ui)
 editools_add_test(workflows/response_plot_test response_plots workflow_fixtures 60 ui_test_main.cpp)
-foreach(workflow IN ITEMS edi_project_workflow error_floor fit_statistics linked_masks map_topography period_maps
+foreach(workflow IN ITEMS causality edi_project_workflow error_floor fit_statistics linked_masks map_topography period_maps
                           station_navigation station_markers survey_report tf_view workspace_tabs)
   editools_add_test(workflows/${workflow}_test ${workflow} workflow_fixtures 60 ui_test_main.cpp)
 endforeach()

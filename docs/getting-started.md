@@ -12,7 +12,8 @@
 ## Workspace tabs
 
 **TF view** is the default, pinned first tab. Open a profile, period map,
-statistics, neighbouring-station comparison, Rho+ analysis, survey average,
+statistics, neighbouring-station comparison, Rho+ analysis,
+[causality check](analysis.md#causality-and-dispersion), survey average,
 or polarity review from **Analysis**. Use **Edit → Resample** for period layout
 and **Auto mask → Detailed review** to inspect mask proposals. Each opens
 beside TF view in the same project window.
@@ -49,8 +50,9 @@ for example `./EDITools "Survey A.mtd"` on Linux or `EDITools.exe "Survey A.mtd"
 on Windows. The reader accepts projects from both Windows x64 and Linux x86-64.
 Opening a project leaves the file unchanged.
 
-EDITools v1.3 saves projects in format 11, shared with v1.1 through v1.2.1.
-Saving in an earlier release drops station markers and the optional EDI `EMPTY` declaration used
+EDITools v1.4 saves projects in format 11, shared with v1.1 through v1.3.
+Use v1.4 to retain Causality tabs and multi-component Neighbours selections.
+Saving in v1.1 through v1.2.1 drops station markers and the optional EDI `EMPTY` declaration used
 by [mask diagnostics](editing.md#mask-diagnostics). Keep a copy of the original
 `.mtd` file if you also use v1.0, which cannot read format 11.
 

@@ -195,6 +195,43 @@ void classify(Point &p, const Options &options, bool sustainedError, bool elevat
     "). Flags " + std::to_string(p.votes()) + " (minimum " + std::to_string(options.minimumFlags) + ").";
 }
 
+void dispersionFindings(const DispersionScan &scan, const Dispersion::Options &options,
+                        std::vector<Finding> &findings) {
+  const bool phase = scan.relation == Dispersion::Relation::AmplitudePhase;
+  const auto &data = scan.result.samples;
+  for(std::size_t i = 0; i < data.size();) {
+    if(!data[i].review) { ++i; continue; }
+    Finding f;
+    f.code = phase ? "DISPERSION_PHASE" : "DISPERSION_RI";
+    f.title = phase ? "Minimum-phase mismatch" : "Real–imaginary mismatch";
+    const bool edge = data[i].status == Dispersion::Status::EdgeEstimate;
+    if(edge) f.title = "Edge estimate · " + f.title;
+    f.action = Action::InspectDispersion;
+    f.tested = edge ? scan.result.edgeEstimates : scan.result.tested;
+    f.threshold = options.sigma;
+    auto peak = i;
+    do {
+      if(data[i].score() > data[peak].score()) peak = i;
+      f.sourceHz.push_back(data[i++].frequency);
+    } while(i < data.size() && data[i].review && data[i].band == data[peak].band &&
+            data[i].status == data[peak].status);
+    const auto &s = data[peak];
+    f.support = f.sourceHz.size();
+    f.scope = f.support > 1 ? Scope::Band : Scope::Point;
+    f.metric = s.score();
+    f.peakHz = s.frequency;
+    const bool tipper = scan.component == RealTzx || scan.component == RealTzy;
+    f.detail = std::string(phase ? "Phase" : tipper ? "Imaginary tipper" : "Imaginary normalized impedance") +
+      " at " + number(s.period) + " s: measured " + number(s.observed) + ", predicted " + number(s.predicted) +
+      (phase ? " degrees. " : tipper ? ". " : " sqrt(ohm m). ") + number(f.metric) +
+      " σ after bandwidth and sampling allowances. Inspect adjacent periods. " +
+      (phase ? "Valid data may be non-minimum phase." : "Either part can cause a mismatch.");
+    if(edge) f.detail += " Provisional estimate with " + number(100.*s.coverage) +
+      "% kernel coverage. Continuing the end slopes gives " + number(s.trendPrediction) + " instead of flat tails.";
+    findings.push_back(std::move(f));
+  }
+}
+
 void polarityFinding(const MTStationData &station, unsigned c, const std::vector<const MTStationData *> &nearby,
                      const Options &options, std::vector<Finding> &findings) {
   if(nearby.size() < 3) return;
@@ -248,6 +285,7 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
   if(sourceIndex && &sourceIndex->survey != &survey) throw std::invalid_argument("Source index belongs to a different snapshot.");
   if(!sourceIndex) sourceIndex = &localIndex;
   if(!native) sourceIndex = nullptr;
+  if(native && (options.realImaginary || options.amplitudePhase)) options.dispersionOptions().validate();
   if(native && (!(options.bandGapRatio > 1.) || !std::isfinite(options.bandGapRatio) || options.bandSamples < 3 ||
      !error(options.bandDecades) || !error(options.bandFraction) || options.bandFraction > 1. ||
      !error(options.bandSigma) || !error(options.extremeImpedanceError) ||
@@ -278,6 +316,7 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
   const auto names = nearby ? survey.get_stations_names() : std::vector<std::string>{};
   struct Site {
     const MTStationData *source = nullptr;
+    bool original = false;
     std::array<Curve, 4> curves;
     std::array<std::vector<Finding>, 2> shapes;
     std::array<int, 3> delivered{{-1, -1, -1}};
@@ -286,7 +325,9 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
   const auto prepare = [&](const std::string &name) {
     if(sites.count(name)) return;
     auto &site = sites[name];
-    site.source = native ? &sourceIndex->native(name) : &survey.get_station_data(name);
+    site.source = native ? sourceIndex->original(name) : nullptr;
+    site.original = site.source != nullptr;
+    if(!site.source) site.source = &survey.get_station_data(name);
     const MTStationData *reference = nullptr;
     if(native && options.references) {
       const auto &refs = *options.references;
@@ -352,6 +393,17 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
         result.coverage.push_back(coverage);
       }
       if(native && !tipper && options.polarity) polarityFinding(*site.source, c, nearSites, options, findings);
+      if(site.original && (options.realImaginary || (options.amplitudePhase && !tipper))) {
+        const auto settings = options.dispersionOptions();
+        for(const auto relation : {Dispersion::Relation::RealImaginary, Dispersion::Relation::AmplitudePhase}) {
+          if(relation == Dispersion::Relation::RealImaginary ? !options.realImaginary :
+             (tipper || !options.amplitudePhase)) continue;
+          auto scan = Dispersion::analyse(*site.source, realTypes[c], relation, settings, cancelled);
+          if(scan.cancelled) return {{}, 0, true};
+          result.dispersion.push_back({name, realTypes[c], relation, std::move(scan), site.source != &station});
+          dispersionFindings(result.dispersion.back(), settings, findings);
+        }
+      }
       std::vector<RhoResidual> rho;
       std::string rhoStatus = "Disabled.";
       if(options.criteria[0] && tipper) rhoStatus = "Rho+ does not apply to tippers.";
@@ -408,7 +460,15 @@ Result analyse(const MTSurveyData &survey, const std::set<std::string> &targets,
 }
 
 const char *componentName(RealDataType component) {
-  switch(component) { case RealZxy: return "XY"; case RealZyx: return "YX"; case RealTzx: return "Tzx"; case RealTzy: return "Tzy"; default: return "?"; }
+  switch(component) {
+    case RealZxy: return "XY";
+    case RealZyx: return "YX";
+    case RealZxx: return "XX";
+    case RealZyy: return "YY";
+    case RealTzx: return "Tzx";
+    case RealTzy: return "Tzy";
+    default: return "?";
+  }
 }
 const char *scopeName(Scope scope) {
   switch(scope) {
@@ -422,6 +482,7 @@ const char *actionName(Action action) {
     case Action::Priority: return "Priority review";
     case Action::SuggestMask: return "Suggest mask";
     case Action::InspectPolarity: return "Inspect polarity";
+    case Action::InspectDispersion: return "Inspect causality";
     case Action::LowPrecision: return "Low precision";
     default: return "Review";
   }
